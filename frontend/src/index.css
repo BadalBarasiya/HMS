@@ -1,0 +1,4 @@
+@import "tailwindcss";
+:root { font-family: system-ui, sans-serif; color: #18332e; background: #f3f7f5; line-height: 1.5; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
