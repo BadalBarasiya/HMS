@@ -1,12 +1,14 @@
 
 package com.hotelmanagement.auth;
 
+import com.hotelmanagement.auth.dto.CurrentUserResponse;
 import com.hotelmanagement.auth.dto.RegisterRequest;
 import com.hotelmanagement.auth.dto.VerifyEmailRequest;
 import com.hotelmanagement.auth.verification.EmailVerificationService;
 import com.hotelmanagement.user.User;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -58,6 +60,17 @@ public class AuthController {
     public ResponseEntity<Void> resendVerification(@AuthenticationPrincipal User user) {
         emailVerificationService.requestVerification(user.getId());
         return ResponseEntity.accepted().build();
+    }
+
+    /**
+     * The signed-in user's own account details. The user comes only from the authenticated principal;
+     * nothing in the URL, query or body can select another user. Never cached.
+     */
+    @GetMapping("/me")
+    public ResponseEntity<CurrentUserResponse> me(@AuthenticationPrincipal User user) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(CurrentUserResponse.from(user));
     }
 
     @PostMapping("/login")
