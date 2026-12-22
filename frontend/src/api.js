@@ -6,11 +6,16 @@ import { getAccessToken } from './auth/session'
 const api = axios.create({ timeout: 15000 })
 
 // Error that always carries a readable message (see getErrorMessage).
+// `code` is the backend's machine-readable error code (for example RATE_LIMITED) and `retryAfter` is the
+// Retry-After header in whole seconds. Each is null when absent. Nothing else from the request or the
+// response (headers, body, request config, tokens) is kept on the error.
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, code = null, retryAfter = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
+    this.retryAfter = retryAfter
   }
 }
 
@@ -63,6 +68,23 @@ export function getErrorMessage(error) {
   return error?.message || 'Something went wrong. Please try again.'
 }
 
+// Reads the backend's error code (a short UPPER_SNAKE_CASE string) from the response body, or null.
+function getErrorCode(error) {
+  const code = error?.response?.data?.code
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : null
+}
+
+// Reads the Retry-After header as a positive whole number of seconds, or null.
+// Only the delay-seconds form is accepted (that is what the backend sends); anything else is ignored.
+function getRetryAfter(error) {
+  const value = error?.response?.headers?.['retry-after']
+  if (typeof value !== 'string' && typeof value !== 'number') return null
+  const text = String(value).trim()
+  if (!/^\d+$/.test(text)) return null
+  const seconds = Number(text)
+  return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null
+}
+
 api.interceptors.request.use(config => {
   // Endpoints flagged skipAuth (login, register) never get a token attached.
   const token = config.skipAuth ? null : getAccessToken()
@@ -80,7 +102,7 @@ api.interceptors.response.use(
       unauthorizedHandler()
     }
     // Rethrow a clean error so no request config (which may hold a password) travels with it.
-    return Promise.reject(new ApiError(getErrorMessage(error), status))
+    return Promise.reject(new ApiError(getErrorMessage(error), status, getErrorCode(error), getRetryAfter(error)))
   },
 )
 

@@ -6,6 +6,7 @@ import OrganizationsPage from './pages/OrganizationsPage'
 import ComingSoonPage from './pages/ComingSoonPage'
 import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
+import VerifyEmailPage from './pages/VerifyEmailPage'
 import { navigation } from './data/navigation'
 import './App.css'
 
@@ -15,6 +16,7 @@ export default function App() {
   return <Routes>
     <Route path="login" element={<LoginPage />} />
     <Route path="register" element={<RegisterPage />} />
+    <Route path="verify-email" element={<VerifyEmailPage />} />
     <Route element={<ProtectedRoute />}>
       <Route element={<DashboardLayout />}>
         <Route index element={<DashboardPage />} />
