@@ -10,6 +10,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
 
 @Service
 public class LoginService {
@@ -17,6 +19,9 @@ public class LoginService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+
+    /** Checked when the email is unknown, so an unknown email costs about as long as a wrong password. */
+    private final String unknownUserHash;
 
     public LoginService(
             UserRepository userRepository,
@@ -26,6 +31,7 @@ public class LoginService {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.unknownUserHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
     public LoginResponse login(LoginRequest request) {
@@ -34,19 +40,20 @@ public class LoginService {
                 .trim()
                 .toLowerCase(Locale.ROOT);
 
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() ->
-                        new IllegalArgumentException("Invalid email or password")
-                );
+        Optional<User> found = userRepository.findByEmail(email);
 
-        if (!user.isActive()) {
-            throw new InvalidCredentialsException();        }
+        // Always check a password hash, then fail the same way for an unknown email,
+        // an inactive account and a wrong password.
+        String hashToCheck = found
+                .map(User::getPasswordHash)
+                .orElse(unknownUserHash);
+        boolean passwordMatches = passwordEncoder.matches(request.password(), hashToCheck);
 
-        if (!passwordEncoder.matches(
-                request.password(),
-                user.getPasswordHash()
-        )) {
-            throw new InvalidCredentialsException();        }
+        if (found.isEmpty() || !found.get().isActive() || !passwordMatches) {
+            throw new InvalidCredentialsException();
+        }
+
+        User user = found.get();
 
         String token = jwtService.generateToken(
                 user.getId(),
@@ -60,6 +67,3 @@ public class LoginService {
         );
     }
 }
-
-
-

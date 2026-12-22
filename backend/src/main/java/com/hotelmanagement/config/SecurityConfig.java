@@ -6,6 +6,7 @@ import com.hotelmanagement.auth.JwtService;
 import com.hotelmanagement.auth.RestAuthenticationEntryPoint;
 import com.hotelmanagement.user.UserRepository;
 
+import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -47,6 +48,10 @@ public class SecurityConfig {
                 )
 
                 .authorizeHttpRequests(auth -> auth
+                        // Only the container's internal error dispatch (it renders a status the
+                        // app already chose). A direct request to /error is a normal REQUEST
+                        // dispatch and still requires authentication.
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/auth/register",
                                 "/api/auth/login"

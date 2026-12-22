@@ -2,6 +2,8 @@ package com.hotelmanagement.organization;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -119,6 +121,83 @@ class OrganizationMembershipApiIntegrationTest {
         assertEquals(HttpStatus.NOT_FOUND, send(HttpMethod.GET, base, outsiderToken, null).getStatusCode());
     }
 
+    @Test
+    void hotelAccessFollowsOrganizationRolesAndTenantScope() throws Exception {
+        assertEquals(REQUIRED_TEST_DATABASE,
+                jdbc.queryForObject("select current_database()", String.class),
+                "Integration tests must run against the dedicated test database");
+
+        String ownerEmail = uniqueEmail("owner");
+        String adminEmail = uniqueEmail("admin");
+        String memberEmail = uniqueEmail("member");
+        String outsiderEmail = uniqueEmail("outsider");
+        String ownerToken = registerAndLogin(ownerEmail);
+        String adminToken = registerAndLogin(adminEmail);
+        String memberToken = registerAndLogin(memberEmail);
+        String outsiderToken = registerAndLogin(outsiderEmail);
+
+        UUID orgId = UUID.fromString(json(send(HttpMethod.POST, "/api/organizations", ownerToken,
+                Map.of("name", "Hotel Access Group"))).get("id").asText());
+        String orgPath = "/api/organizations/" + orgId;
+        String hotelsPath = orgPath + "/hotels";
+        String membershipsPath = orgPath + "/memberships";
+
+        assertEquals(HttpStatus.CREATED, send(HttpMethod.POST, membershipsPath, ownerToken,
+                Map.of("email", adminEmail, "role", "ORGANIZATION_ADMIN")).getStatusCode());
+        assertEquals(HttpStatus.CREATED, send(HttpMethod.POST, membershipsPath, ownerToken,
+                Map.of("email", memberEmail, "role", "ORGANIZATION_MEMBER")).getStatusCode());
+
+        ResponseEntity<String> created = send(HttpMethod.POST, hotelsPath, ownerToken, Map.of("name", "Main Hotel"));
+        assertEquals(HttpStatus.CREATED, created.getStatusCode(), created.getBody());
+        String hotelPath = hotelsPath + "/" + json(created).get("id").asText();
+
+        // Admin manages hotels but cannot rename the organization; the owner can.
+        assertEquals(HttpStatus.OK, send(HttpMethod.GET, hotelsPath, adminToken, null).getStatusCode());
+        assertEquals(HttpStatus.CREATED, send(HttpMethod.POST, hotelsPath, adminToken,
+                Map.of("name", "Annex")).getStatusCode());
+        assertEquals(HttpStatus.OK, send(HttpMethod.PUT, hotelPath, adminToken,
+                Map.of("name", "Main Hotel Renamed")).getStatusCode());
+        assertEquals(HttpStatus.OK, send(HttpMethod.PUT, hotelPath + "/status", adminToken,
+                Map.of("active", false)).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, send(HttpMethod.PUT, orgPath, adminToken,
+                Map.of("name", "Hijacked")).getStatusCode());
+        assertEquals(HttpStatus.OK, send(HttpMethod.PUT, orgPath, ownerToken,
+                Map.of("name", "Renamed Group")).getStatusCode());
+
+        // A plain member sees the organization but no hotels, and cannot change anything.
+        assertTrue(organizationIds(memberToken).contains(orgId.toString()));
+        assertEquals(HttpStatus.FORBIDDEN, send(HttpMethod.GET, hotelsPath, memberToken, null).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, send(HttpMethod.GET, hotelPath, memberToken, null).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, send(HttpMethod.POST, hotelsPath, memberToken,
+                Map.of("name", "Sneaky")).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, send(HttpMethod.PUT, hotelPath, memberToken,
+                Map.of("name", "Sneaky")).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, send(HttpMethod.PUT, orgPath, memberToken,
+                Map.of("name", "Sneaky")).getStatusCode());
+
+        // A user outside the organization cannot see it in the list and gets 404 everywhere.
+        assertFalse(organizationIds(outsiderToken).contains(orgId.toString()));
+        assertEquals(HttpStatus.NOT_FOUND, send(HttpMethod.GET, hotelsPath, outsiderToken, null).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, send(HttpMethod.GET, hotelPath, outsiderToken, null).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, send(HttpMethod.POST, hotelsPath, outsiderToken,
+                Map.of("name", "Sneaky")).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, send(HttpMethod.PUT, orgPath, outsiderToken,
+                Map.of("name", "Sneaky")).getStatusCode());
+
+        // Owning another organization does not help: the hotel is only reachable through its own organization.
+        UUID otherOrgId = UUID.fromString(json(send(HttpMethod.POST, "/api/organizations", outsiderToken,
+                Map.of("name", "Other Group"))).get("id").asText());
+        String hotelId = hotelPath.substring(hotelPath.lastIndexOf('/') + 1);
+        assertEquals(HttpStatus.NOT_FOUND, send(HttpMethod.GET,
+                "/api/organizations/" + otherOrgId + "/hotels/" + hotelId, outsiderToken, null).getStatusCode());
+
+        // A deactivated admin loses hotel access.
+        String adminMembershipId = membershipIdWithRole(membershipsPath, ownerToken, "ORGANIZATION_ADMIN");
+        assertEquals(HttpStatus.OK, send(HttpMethod.PUT, membershipsPath + "/" + adminMembershipId + "/status",
+                ownerToken, Map.of("status", "INACTIVE")).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, send(HttpMethod.GET, hotelsPath, adminToken, null).getStatusCode());
+    }
+
     // ----- helpers -----------------------------------------------------------------------------
 
     private String uniqueEmail(String prefix) {
@@ -145,6 +224,14 @@ class OrganizationMembershipApiIntegrationTest {
 
     private JsonNode json(ResponseEntity<String> response) throws Exception {
         return objectMapper.readTree(response.getBody());
+    }
+
+    private List<String> organizationIds(String token) throws Exception {
+        List<String> ids = new ArrayList<>();
+        for (JsonNode organization : json(send(HttpMethod.GET, "/api/organizations", token, null))) {
+            ids.add(organization.get("id").asText());
+        }
+        return ids;
     }
 
     private String membershipIdWithRole(String base, String token, String role) throws Exception {

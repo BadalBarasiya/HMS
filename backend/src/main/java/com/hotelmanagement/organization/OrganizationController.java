@@ -23,7 +23,7 @@ public class OrganizationController {
     }
 
     @GetMapping
-    public List<OrganizationView> list() { return service.list(); }
+    public List<OrganizationView> list(@AuthenticationPrincipal User actor) { return service.list(actor.getId()); }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -31,27 +31,29 @@ public class OrganizationController {
         return membershipService.createOrganization(actor.getId(), request.name());
     }
     @GetMapping("/{id}/hotels")
-    public List<HotelView> hotels(@PathVariable UUID id) { return service.listHotels(id); }
+    public List<HotelView> hotels(@AuthenticationPrincipal User actor, @PathVariable UUID id) {
+        return service.listHotels(actor.getId(), id);
+    }
 
     @PostMapping("/{id}/hotels")
     @ResponseStatus(HttpStatus.CREATED)
-    public HotelView createHotel(@PathVariable UUID id, @Valid @RequestBody NameRequest request) {
-        return service.createHotel(id, request.name());
+    public HotelView createHotel(@AuthenticationPrincipal User actor, @PathVariable UUID id, @Valid @RequestBody NameRequest request) {
+        return service.createHotel(actor.getId(), id, request.name());
     }
     @PutMapping("/{id}")
-    public OrganizationView renameOrganization(@PathVariable UUID id, @Valid @RequestBody NameRequest request) {
-        return service.renameOrganization(id, request.name());
+    public OrganizationView renameOrganization(@AuthenticationPrincipal User actor, @PathVariable UUID id, @Valid @RequestBody NameRequest request) {
+        return service.renameOrganization(actor.getId(), id, request.name());
     }
     @PutMapping("/{id}/hotels/{hotelId}")
-    public HotelView renameHotel(@PathVariable UUID id, @PathVariable UUID hotelId, @Valid @RequestBody NameRequest request) {
-        return service.renameHotel(id, hotelId, request.name());
+    public HotelView renameHotel(@AuthenticationPrincipal User actor, @PathVariable UUID id, @PathVariable UUID hotelId, @Valid @RequestBody NameRequest request) {
+        return service.renameHotel(actor.getId(), id, hotelId, request.name());
     }
     @GetMapping("/{id}/hotels/{hotelId}")
-    public HotelView hotel(@PathVariable UUID id, @PathVariable UUID hotelId) {
-        return service.getHotel(id, hotelId);
+    public HotelView hotel(@AuthenticationPrincipal User actor, @PathVariable UUID id, @PathVariable UUID hotelId) {
+        return service.getHotel(actor.getId(), id, hotelId);
     }
     @PutMapping("/{id}/hotels/{hotelId}/status")
-    public HotelView hotelStatus(@PathVariable UUID id, @PathVariable UUID hotelId, @Valid @RequestBody HotelStatusRequest request) {
-        return service.changeHotelStatus(id, hotelId, request.active());
+    public HotelView hotelStatus(@AuthenticationPrincipal User actor, @PathVariable UUID id, @PathVariable UUID hotelId, @Valid @RequestBody HotelStatusRequest request) {
+        return service.changeHotelStatus(actor.getId(), id, hotelId, request.active());
     }
 }

@@ -265,4 +265,76 @@ class OrganizationMembershipServiceTest {
         assertEquals(ACTIVE, captor.getValue().getStatus());
         assertEquals(creator.getId(), captor.getValue().getUser().getId());
     }
+
+    // ----- SUSPENDED is reserved for platform administration ---------------------------------------------
+
+    @Test
+    void ownerCannotReactivateASuspendedMembership() {
+        OrganizationMembership owner = membership(ORGANIZATION_OWNER, ACTIVE);
+        OrganizationMembership suspended = membership(ORGANIZATION_MEMBER, MembershipStatus.SUSPENDED);
+
+        assertStatus(HttpStatus.FORBIDDEN,
+                () -> service.changeStatus(owner.getUser().getId(), orgId, suspended.getId(), ACTIVE));
+        assertEquals(MembershipStatus.SUSPENDED, suspended.getStatus());
+    }
+
+    @Test
+    void adminCannotReactivateASuspendedMembership() {
+        OrganizationMembership admin = membership(ORGANIZATION_ADMIN, ACTIVE);
+        OrganizationMembership suspended = membership(ORGANIZATION_MEMBER, MembershipStatus.SUSPENDED);
+
+        assertStatus(HttpStatus.FORBIDDEN,
+                () -> service.changeStatus(admin.getUser().getId(), orgId, suspended.getId(), ACTIVE));
+        assertEquals(MembershipStatus.SUSPENDED, suspended.getStatus());
+    }
+
+    @Test
+    void suspendedMembershipRoleCannotBeChangedByOwnersOrAdmins() {
+        OrganizationMembership owner = membership(ORGANIZATION_OWNER, ACTIVE);
+        OrganizationMembership admin = membership(ORGANIZATION_ADMIN, ACTIVE);
+        OrganizationMembership suspended = membership(ORGANIZATION_MEMBER, MembershipStatus.SUSPENDED);
+
+        assertStatus(HttpStatus.FORBIDDEN,
+                () -> service.changeRole(owner.getUser().getId(), orgId, suspended.getId(), ORGANIZATION_ADMIN));
+        assertStatus(HttpStatus.FORBIDDEN,
+                () -> service.changeRole(admin.getUser().getId(), orgId, suspended.getId(), ORGANIZATION_MEMBER));
+        assertEquals(ORGANIZATION_MEMBER, suspended.getRole());
+    }
+
+    @Test
+    void suspendedMembershipCannotBeRemovedByOwnersOrAdmins() {
+        OrganizationMembership owner = membership(ORGANIZATION_OWNER, ACTIVE);
+        OrganizationMembership admin = membership(ORGANIZATION_ADMIN, ACTIVE);
+        OrganizationMembership suspended = membership(ORGANIZATION_MEMBER, MembershipStatus.SUSPENDED);
+
+        assertStatus(HttpStatus.FORBIDDEN,
+                () -> service.remove(owner.getUser().getId(), orgId, suspended.getId()));
+        assertStatus(HttpStatus.FORBIDDEN,
+                () -> service.remove(admin.getUser().getId(), orgId, suspended.getId()));
+        verify(memberships, never()).delete(any(OrganizationMembership.class));
+    }
+
+    @Test
+    void neitherOwnersNorAdminsCanSetSuspended() {
+        OrganizationMembership owner = membership(ORGANIZATION_OWNER, ACTIVE);
+        OrganizationMembership admin = membership(ORGANIZATION_ADMIN, ACTIVE);
+        OrganizationMembership member = membership(ORGANIZATION_MEMBER, ACTIVE);
+
+        assertStatus(HttpStatus.BAD_REQUEST, () -> service.changeStatus(
+                owner.getUser().getId(), orgId, member.getId(), MembershipStatus.SUSPENDED));
+        assertStatus(HttpStatus.BAD_REQUEST, () -> service.changeStatus(
+                admin.getUser().getId(), orgId, member.getId(), MembershipStatus.SUSPENDED));
+        assertEquals(ACTIVE, member.getStatus());
+    }
+
+    @Test
+    void suspendedUserCannotBeReAddedToGetAroundTheSuspension() {
+        OrganizationMembership owner = membership(ORGANIZATION_OWNER, ACTIVE);
+        OrganizationMembership suspended = membership(ORGANIZATION_MEMBER, MembershipStatus.SUSPENDED);
+        when(users.findByEmail(suspended.getUser().getEmail())).thenReturn(Optional.of(suspended.getUser()));
+
+        assertStatus(HttpStatus.CONFLICT, () -> service.add(
+                owner.getUser().getId(), orgId, suspended.getUser().getEmail(), ORGANIZATION_MEMBER));
+        verify(memberships, never()).saveAndFlush(any(OrganizationMembership.class));
+    }
 }

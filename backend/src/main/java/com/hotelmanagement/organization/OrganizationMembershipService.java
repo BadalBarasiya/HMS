@@ -27,6 +27,8 @@ import org.springframework.web.server.ResponseStatusException;
  *   <li>Owners may manage any membership and assign any role.</li>
  *   <li>Admins may manage and assign only ORGANIZATION_MEMBER memberships.</li>
  *   <li>An organization must always keep at least one ACTIVE ORGANIZATION_OWNER.</li>
+ *   <li>SUSPENDED is reserved for platform administration: organization owners and admins cannot set it,
+ *       and cannot change, reactivate or remove a SUSPENDED membership.</li>
  * </ul>
  *
  * <p>Mutating methods lock the organization row first, so concurrent changes to one organization are
@@ -105,6 +107,7 @@ public class OrganizationMembershipService {
         OrganizationMembership target = requireMembership(organizationId, membershipId);
 
         requireCanManage(actor, target);
+        requireNotSuspended(target);
         requireCanAssign(actor, newRole);
 
         if (isActiveOwner(target) && newRole != OrganizationRole.ORGANIZATION_OWNER) {
@@ -127,6 +130,7 @@ public class OrganizationMembershipService {
         OrganizationMembership target = requireMembership(organizationId, membershipId);
 
         requireCanManage(actor, target);
+        requireNotSuspended(target);
 
         if (newStatus == MembershipStatus.INACTIVE && isActiveOwner(target)) {
             requireAnotherActiveOwner(organizationId);
@@ -142,6 +146,7 @@ public class OrganizationMembershipService {
         OrganizationMembership target = requireMembership(organizationId, membershipId);
 
         requireCanManage(actor, target);
+        requireNotSuspended(target);
 
         if (isActiveOwner(target)) {
             requireAnotherActiveOwner(organizationId);
@@ -173,6 +178,14 @@ public class OrganizationMembershipService {
         if (target.getRole() != OrganizationRole.ORGANIZATION_MEMBER) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Organization admins can only manage members");
+        }
+    }
+
+    /** A suspended membership is frozen at organization level; only platform administration may change it. */
+    private void requireNotSuspended(OrganizationMembership target) {
+        if (target.getStatus() == MembershipStatus.SUSPENDED) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "A suspended membership can only be changed by a platform administrator");
         }
     }
 
