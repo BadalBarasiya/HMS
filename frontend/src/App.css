@@ -39,6 +39,8 @@
 .popover a { color: #3659db; display: block; margin-top: 10px; font-weight: 600; }
 .menu-button, .mobile-close, .sidebar-backdrop { display: none; }
 .page-content { max-width: 1640px; margin: 0 auto; padding: 34px 36px 42px; }
+.workspace-success { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 12px 15px; border: 1px solid #b7e6d3; border-radius: 10px; background: #e5f6ef; color: #17664f; font-size: 14px; font-weight: 600; }
+.workspace-success button { margin-left: auto; display: grid; place-items: center; border: 0; background: transparent; color: inherit; padding: 4px; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 34px; }
 .page-heading h1 { margin: 0; color: #18243b; font-size: clamp(27px, 2.5vw, 36px); font-weight: 730; letter-spacing: -1.5px; line-height: 1.2; }
 .page-heading p { color: #65738a; margin: 7px 0 0; font-size: 14px; line-height: 1.5; }
@@ -161,3 +163,6 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+.popover .signout-button { display: block; width: 100%; margin-top: 12px; padding: 8px 10px; border: 1px solid #e0e6f0; border-radius: 8px; background: white; color: #b32638; font-weight: 600; font-size: 13px; cursor: pointer; text-align: center; }
+.popover .signout-button:hover { background: #fdecee; }

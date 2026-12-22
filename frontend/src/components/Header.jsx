@@ -1,13 +1,21 @@
 import { useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useDispatch } from 'react-redux'
 import { Bell, ChevronDown, ChevronRight, Menu, UserRound } from 'lucide-react'
 import { navigation } from '../data/navigation'
+import { signedOut } from '../store/authSlice'
 
 export default function Header({ onMenu }) {
   const { pathname } = useLocation()
+  const dispatch = useDispatch()
+  const navigate = useNavigate()
   const page = navigation.flatMap(group => group.items).find(item => item.path === pathname)
   const [menu, setMenu] = useState('')
   const toggle = name => setMenu(current => current === name ? '' : name)
+  function signOut() {
+    dispatch(signedOut())
+    navigate('/login', { replace: true })
+  }
   return (
     <header className="topbar">
       <div className="breadcrumb">
@@ -26,7 +34,8 @@ export default function Header({ onMenu }) {
             <span className="avatar"><UserRound size={19} /></span><span className="profile-label">Workspace</span><ChevronDown size={15} />
           </button>
           {menu === 'profile' && <div className="popover"><strong>Workspace profile</strong><p>Profile details are not connected.</p>
-            <Link to="/settings" onClick={() => setMenu('')}>Workspace settings</Link></div>}
+            <Link to="/settings" onClick={() => setMenu('')}>Workspace settings</Link>
+            <button type="button" className="signout-button" onClick={signOut}>Sign out</button></div>}
         </div>
       </div>
     </header>
