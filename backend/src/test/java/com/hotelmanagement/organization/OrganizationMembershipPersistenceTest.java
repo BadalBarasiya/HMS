@@ -1,5 +1,6 @@
 package com.hotelmanagement.organization;
 
+import com.hotelmanagement.testsupport.RequireTestDatabase;
 import com.hotelmanagement.user.User;
 import com.hotelmanagement.user.UserRepository;
 import java.util.UUID;
@@ -11,6 +12,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 import static org.junit.jupiter.api.Assertions.*;
 
+@RequireTestDatabase
 @EnabledIfEnvironmentVariable(named = "RUN_POSTGRES_TESTS", matches = "true")
 @SpringBootTest
 @Transactional

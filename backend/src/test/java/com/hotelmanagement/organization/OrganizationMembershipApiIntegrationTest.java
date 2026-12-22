@@ -1,5 +1,6 @@
 package com.hotelmanagement.organization;
 
+import com.hotelmanagement.testsupport.RequireTestDatabase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
@@ -25,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * End-to-end membership API test. Runs only when RUN_POSTGRES_TESTS=true and refuses to run
  * against any database other than hotel_management_test, so the development database is never touched.
  */
+@RequireTestDatabase
 @EnabledIfEnvironmentVariable(named = "RUN_POSTGRES_TESTS", matches = "true")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class OrganizationMembershipApiIntegrationTest {
