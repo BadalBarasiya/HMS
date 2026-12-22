@@ -243,7 +243,13 @@ class TestDatabaseGuardTest {
     @ValueSource(strings = {
             "com.hotelmanagement.organization.PostgresIntegrationTest",
             "com.hotelmanagement.organization.OrganizationMembershipPersistenceTest",
-            "com.hotelmanagement.organization.OrganizationMembershipApiIntegrationTest"})
+            "com.hotelmanagement.organization.OrganizationMembershipApiIntegrationTest",
+            "com.hotelmanagement.auth.verification.EmailVerificationIntegrationTest",
+            "com.hotelmanagement.auth.verification.EmailVerificationCommitOrderIntegrationTest",
+            "com.hotelmanagement.auth.verification.EmailVerificationLockWaitIntegrationTest",
+            "com.hotelmanagement.email.NoSmtpWiringIntegrationTest",
+            "com.hotelmanagement.email.NoSmtpDevelopmentLogWiringIntegrationTest",
+            "com.hotelmanagement.invitation.OrganizationInvitationPersistenceTest"})
     void everyPostgresIntegrationTestCarriesTheGuard(String className) throws Exception {
         Class<?> testClass = Class.forName(className);
         assertTrue(testClass.isAnnotationPresent(RequireTestDatabase.class),

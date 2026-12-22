@@ -13,6 +13,18 @@ spring:
   flyway:
     enabled: true
 app:
+  # Where the link in the verification email points. The frontend page for it does not exist yet.
+  frontend-base-url: ${APP_FRONTEND_BASE_URL:http://localhost:5173}
+  mail:
+    from: ${MAIL_FROM:no-reply@localhost}
+    # Development only: with no SMTP server, write the whole email (including the verification link) to the log
+    # and treat that as delivery. Leave it false otherwise: with no SMTP and this false, sending fails honestly.
+    log-links: ${MAIL_LOG_LINKS:false}
+  # SMTP is optional. It is switched on by setting the standard Spring variables, for example
+  # SPRING_MAIL_HOST, SPRING_MAIL_PORT, SPRING_MAIL_USERNAME, SPRING_MAIL_PASSWORD,
+  # SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH=true and SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE=true.
+  # Without SPRING_MAIL_HOST the application still starts, but verification emails cannot be delivered (the
+  # request fails, the token is discarded) unless MAIL_LOG_LINKS=true is set for development.
   jwt:
     secret: ${JWT_SECRET}
     expiration-ms: 900000

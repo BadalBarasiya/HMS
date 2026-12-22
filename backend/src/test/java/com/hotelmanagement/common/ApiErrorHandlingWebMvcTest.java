@@ -23,6 +23,7 @@ import com.hotelmanagement.auth.DuplicateEmailException;
 import com.hotelmanagement.auth.JwtService;
 import com.hotelmanagement.auth.LoginService;
 import com.hotelmanagement.auth.RestAuthenticationEntryPoint;
+import com.hotelmanagement.auth.verification.EmailVerificationService;
 import com.hotelmanagement.config.SecurityConfig;
 import com.hotelmanagement.organization.OrganizationController;
 import com.hotelmanagement.organization.OrganizationMembershipController;
@@ -68,6 +69,7 @@ class ApiErrorHandlingWebMvcTest {
     @MockitoBean OrganizationMembershipService membershipService;
     @MockitoBean AuthService authService;
     @MockitoBean LoginService loginService;
+    @MockitoBean EmailVerificationService emailVerificationService;
 
     private UUID userId;
 

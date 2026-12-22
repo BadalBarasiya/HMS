@@ -53,6 +53,12 @@ public class User {
         this.updatedAt = this.createdAt;
     }
 
+    /** Marks the address as proven. Only the email verification service calls this. */
+    public void markEmailVerified(Instant now) {
+        this.emailVerified = true;
+        this.updatedAt = now;
+    }
+
     public UUID getId() {
         return id;
     }

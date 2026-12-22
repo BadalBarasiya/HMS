@@ -20,8 +20,8 @@ public final class TimingPolicy {
     /** How long an email verification token stays valid. */
     public static final Duration EMAIL_VERIFICATION_TOKEN_EXPIRY = Duration.ofHours(24);
 
-    /** Minimum time between two verification emails for one user. */
-    public static final Duration EMAIL_VERIFICATION_RESEND_INTERVAL = Duration.ofMinutes(1);
+    /** Minimum time between two verification emails for one user (the registration email counts as the first). */
+    public static final Duration EMAIL_VERIFICATION_RESEND_INTERVAL = Duration.ofHours(1);
 
     /** Verification emails one user may request within any 24 hours. */
     public static final int EMAIL_VERIFICATION_MAX_PER_DAY = 5;

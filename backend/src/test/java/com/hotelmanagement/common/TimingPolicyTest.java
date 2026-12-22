@@ -29,8 +29,12 @@ class TimingPolicyTest {
     }
 
     @Test
+    void emailVerificationResendIntervalIsOneHour() {
+        assertEquals(Duration.ofHours(1), TimingPolicy.EMAIL_VERIFICATION_RESEND_INTERVAL);
+    }
+
+    @Test
     void theOtherLimitsMatchThePlan() {
-        assertEquals(Duration.ofMinutes(1), TimingPolicy.EMAIL_VERIFICATION_RESEND_INTERVAL);
         assertEquals(5, TimingPolicy.EMAIL_VERIFICATION_MAX_PER_DAY);
         assertEquals(50, TimingPolicy.MAX_PENDING_INVITATIONS_PER_ORGANIZATION);
     }
