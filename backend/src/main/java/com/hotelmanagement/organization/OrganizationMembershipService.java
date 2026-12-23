@@ -2,10 +2,8 @@ package com.hotelmanagement.organization;
 
 import com.hotelmanagement.user.User;
 import com.hotelmanagement.user.UserRepository;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -23,9 +21,12 @@ import org.springframework.web.server.ResponseStatusException;
  * <p>Rules:
  * <ul>
  *   <li>Non-members and inactive members get 404, so existence of other organizations is not revealed.</li>
- *   <li>Any active member may read the membership list.</li>
+ *   <li>Any active member may read the membership list and see every member's name. Only owners and admins
+ *       see email addresses; for plain members {@code email} is null. The viewer's role always comes from
+ *       their own ACTIVE membership in the requested organization, never from the request.</li>
  *   <li>Owners may manage any membership and assign any role.</li>
  *   <li>Admins may manage and assign only ORGANIZATION_MEMBER memberships.</li>
+ *   <li>These role rules are implemented once, in {@link OrganizationAccessService}.</li>
  *   <li>An organization must always keep at least one ACTIVE ORGANIZATION_OWNER.</li>
  *   <li>SUSPENDED is reserved for platform administration: organization owners and admins cannot set it,
  *       and cannot change, reactivate or remove a SUSPENDED membership.</li>
@@ -38,21 +39,20 @@ import org.springframework.web.server.ResponseStatusException;
 @Transactional
 public class OrganizationMembershipService {
 
-    private static final Set<OrganizationRole> ANY_ROLE = EnumSet.allOf(OrganizationRole.class);
-    private static final Set<OrganizationRole> MANAGER_ROLES =
-            EnumSet.of(OrganizationRole.ORGANIZATION_OWNER, OrganizationRole.ORGANIZATION_ADMIN);
-
     private final OrganizationRepository organizations;
     private final OrganizationMembershipRepository memberships;
     private final UserRepository users;
+    private final OrganizationAccessService access;
 
     public OrganizationMembershipService(
             OrganizationRepository organizations,
             OrganizationMembershipRepository memberships,
-            UserRepository users) {
+            UserRepository users,
+            OrganizationAccessService access) {
         this.organizations = organizations;
         this.memberships = memberships;
         this.users = users;
+        this.access = access;
     }
 
     /** Creates an organization and makes the creator its ACTIVE ORGANIZATION_OWNER. */
@@ -65,21 +65,23 @@ public class OrganizationMembershipService {
     }
 
     public List<OrganizationMembershipView> list(UUID actorId, UUID organizationId) {
-        requireActiveMember(actorId, organizationId, ANY_ROLE);
+        boolean includeEmail = OrganizationMembershipView.mayViewEmails(
+                access.requireAnyActiveMember(actorId, organizationId).getRole());
         return memberships.findByOrganizationIdOrderByCreatedAtAsc(organizationId).stream()
-                .map(OrganizationMembershipView::from)
+                .map(membership -> OrganizationMembershipView.from(membership, includeEmail))
                 .toList();
     }
 
     public OrganizationMembershipView get(UUID actorId, UUID organizationId, UUID membershipId) {
-        requireActiveMember(actorId, organizationId, ANY_ROLE);
-        return OrganizationMembershipView.from(requireMembership(organizationId, membershipId));
+        boolean includeEmail = OrganizationMembershipView.mayViewEmails(
+                access.requireAnyActiveMember(actorId, organizationId).getRole());
+        return OrganizationMembershipView.from(requireMembership(organizationId, membershipId), includeEmail);
     }
 
     public OrganizationMembershipView add(UUID actorId, UUID organizationId, String email, OrganizationRole role) {
         Organization organization = lockOrganization(organizationId);
-        OrganizationMembership actor = requireActiveMember(actorId, organizationId, MANAGER_ROLES);
-        requireCanAssign(actor, role);
+        OrganizationMembership actor = access.requireMembershipManager(actorId, organizationId);
+        access.requireCanAssign(actor, role);
 
         User target = users.findByEmail(normalizeEmail(email))
                 .filter(User::isActive)
@@ -92,7 +94,7 @@ public class OrganizationMembershipService {
         try {
             OrganizationMembership saved = memberships.saveAndFlush(
                     new OrganizationMembership(target, organization, role, MembershipStatus.ACTIVE));
-            return OrganizationMembershipView.from(saved);
+            return OrganizationMembershipView.from(saved, OrganizationMembershipView.mayViewEmails(actor.getRole()));
         } catch (DataIntegrityViolationException exception) {
             // A concurrent insert can slip past the check above; the unique constraint is the final guard.
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -103,19 +105,19 @@ public class OrganizationMembershipService {
     public OrganizationMembershipView changeRole(
             UUID actorId, UUID organizationId, UUID membershipId, OrganizationRole newRole) {
         lockOrganization(organizationId);
-        OrganizationMembership actor = requireActiveMember(actorId, organizationId, MANAGER_ROLES);
+        OrganizationMembership actor = access.requireMembershipManager(actorId, organizationId);
         OrganizationMembership target = requireMembership(organizationId, membershipId);
 
-        requireCanManage(actor, target);
+        access.requireCanManage(actor, target);
         requireNotSuspended(target);
-        requireCanAssign(actor, newRole);
+        access.requireCanAssign(actor, newRole);
 
         if (isActiveOwner(target) && newRole != OrganizationRole.ORGANIZATION_OWNER) {
             requireAnotherActiveOwner(organizationId);
         }
 
         target.changeRole(newRole);
-        return OrganizationMembershipView.from(target);
+        return OrganizationMembershipView.from(target, OrganizationMembershipView.mayViewEmails(actor.getRole()));
     }
 
     /** Only ACTIVE and INACTIVE may be set here; INVITED and SUSPENDED are not managed by this endpoint. */
@@ -126,10 +128,10 @@ public class OrganizationMembershipService {
                     "Membership status must be ACTIVE or INACTIVE");
         }
         lockOrganization(organizationId);
-        OrganizationMembership actor = requireActiveMember(actorId, organizationId, MANAGER_ROLES);
+        OrganizationMembership actor = access.requireMembershipManager(actorId, organizationId);
         OrganizationMembership target = requireMembership(organizationId, membershipId);
 
-        requireCanManage(actor, target);
+        access.requireCanManage(actor, target);
         requireNotSuspended(target);
 
         if (newStatus == MembershipStatus.INACTIVE && isActiveOwner(target)) {
@@ -137,15 +139,15 @@ public class OrganizationMembershipService {
         }
 
         target.changeStatus(newStatus);
-        return OrganizationMembershipView.from(target);
+        return OrganizationMembershipView.from(target, OrganizationMembershipView.mayViewEmails(actor.getRole()));
     }
 
     public void remove(UUID actorId, UUID organizationId, UUID membershipId) {
         lockOrganization(organizationId);
-        OrganizationMembership actor = requireActiveMember(actorId, organizationId, MANAGER_ROLES);
+        OrganizationMembership actor = access.requireMembershipManager(actorId, organizationId);
         OrganizationMembership target = requireMembership(organizationId, membershipId);
 
-        requireCanManage(actor, target);
+        access.requireCanManage(actor, target);
         requireNotSuspended(target);
 
         if (isActiveOwner(target)) {
@@ -155,47 +157,13 @@ public class OrganizationMembershipService {
         memberships.delete(target);
     }
 
-    // ----- authorization helpers -------------------------------------------------------------
-
-    /** Returns the actor's membership if it is ACTIVE and its role is allowed; otherwise 404 or 403. */
-    private OrganizationMembership requireActiveMember(
-            UUID actorId, UUID organizationId, Set<OrganizationRole> allowedRoles) {
-        OrganizationMembership actor = memberships.findByUserIdAndOrganizationId(actorId, organizationId)
-                .filter(membership -> membership.getStatus() == MembershipStatus.ACTIVE)
-                .orElseThrow(() -> notFound("Organization not found"));
-
-        if (!allowedRoles.contains(actor.getRole())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Your organization role does not allow this action");
-        }
-        return actor;
-    }
-
-    private void requireCanManage(OrganizationMembership actor, OrganizationMembership target) {
-        if (actor.getRole() == OrganizationRole.ORGANIZATION_OWNER) {
-            return;
-        }
-        if (target.getRole() != OrganizationRole.ORGANIZATION_MEMBER) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Organization admins can only manage members");
-        }
-    }
+    // ----- membership state helpers (role rules live in OrganizationAccessService) -----------------
 
     /** A suspended membership is frozen at organization level; only platform administration may change it. */
     private void requireNotSuspended(OrganizationMembership target) {
         if (target.getStatus() == MembershipStatus.SUSPENDED) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "A suspended membership can only be changed by a platform administrator");
-        }
-    }
-
-    private void requireCanAssign(OrganizationMembership actor, OrganizationRole role) {
-        if (actor.getRole() == OrganizationRole.ORGANIZATION_OWNER) {
-            return;
-        }
-        if (role != OrganizationRole.ORGANIZATION_MEMBER) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Organization admins can only assign the member role");
         }
     }
 

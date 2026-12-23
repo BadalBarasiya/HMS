@@ -25,7 +25,8 @@ class OrganizationMembershipServiceTest {
     private final OrganizationMembershipRepository memberships = mock(OrganizationMembershipRepository.class);
     private final UserRepository users = mock(UserRepository.class);
     private final OrganizationMembershipService service =
-            new OrganizationMembershipService(organizations, memberships, users);
+            new OrganizationMembershipService(
+                    organizations, memberships, users, new OrganizationAccessService(memberships));
 
     private final Organization organization = new Organization("Acme");
     private final UUID orgId = organization.getId();
@@ -63,6 +64,7 @@ class OrganizationMembershipServiceTest {
                 service.add(owner.getUser().getId(), orgId, "  Invitee@Example.com ", ORGANIZATION_MEMBER);
 
         assertEquals(invitee.getId(), view.userId());
+        assertEquals("invitee@example.com", view.email());   // the owner added them, so the owner may see the email
         assertEquals(orgId, view.organizationId());
         assertEquals(ORGANIZATION_MEMBER, view.role());
         assertEquals(ACTIVE, view.status());
@@ -130,6 +132,134 @@ class OrganizationMembershipServiceTest {
         when(memberships.findByOrganizationIdOrderByCreatedAtAsc(orgId)).thenReturn(java.util.List.of(member));
 
         assertEquals(1, service.list(member.getUser().getId(), orgId).size());
+    }
+
+    @Test
+    void theListShowsEveryMembersNameAndEmailAndEveryStatus() {
+        OrganizationMembership owner = membership(ORGANIZATION_OWNER, ACTIVE);
+        OrganizationMembership inactive = membership(ORGANIZATION_MEMBER, INACTIVE);
+        OrganizationMembership suspended = membership(ORGANIZATION_MEMBER, MembershipStatus.SUSPENDED);
+        OrganizationMembership invited = membership(ORGANIZATION_ADMIN, MembershipStatus.INVITED);
+        var all = java.util.List.of(owner, inactive, suspended, invited);
+        when(memberships.findByOrganizationIdOrderByCreatedAtAsc(orgId)).thenReturn(all);
+
+        var views = service.list(owner.getUser().getId(), orgId);
+
+        assertEquals(java.util.List.of(ACTIVE, INACTIVE, MembershipStatus.SUSPENDED, MembershipStatus.INVITED),
+                views.stream().map(OrganizationMembershipView::status).toList());
+        for (int i = 0; i < all.size(); i++) {
+            assertEquals(all.get(i).getUser().getId(), views.get(i).userId());
+            assertEquals(all.get(i).getUser().getName(), views.get(i).name());
+            assertEquals(all.get(i).getUser().getEmail(), views.get(i).email());
+            assertEquals(orgId, views.get(i).organizationId());
+        }
+    }
+
+    /** Lists one organization with an owner, an admin, a plain member and one membership per other status. */
+    private java.util.List<OrganizationMembership> mixedOrganization() {
+        var all = java.util.List.of(
+                membership(ORGANIZATION_OWNER, ACTIVE),
+                membership(ORGANIZATION_ADMIN, ACTIVE),
+                membership(ORGANIZATION_MEMBER, ACTIVE),
+                membership(ORGANIZATION_MEMBER, INACTIVE),
+                membership(ORGANIZATION_MEMBER, MembershipStatus.SUSPENDED),
+                membership(ORGANIZATION_ADMIN, MembershipStatus.INVITED));
+        when(memberships.findByOrganizationIdOrderByCreatedAtAsc(orgId)).thenReturn(all);
+        return all;
+    }
+
+    private void assertAllNamesAndStatusesListed(
+            java.util.List<OrganizationMembership> all, java.util.List<OrganizationMembershipView> views) {
+        assertEquals(all.size(), views.size());
+        for (int i = 0; i < all.size(); i++) {
+            assertEquals(all.get(i).getUser().getName(), views.get(i).name());
+            assertEquals(all.get(i).getStatus(), views.get(i).status());
+            assertEquals(all.get(i).getRole(), views.get(i).role());
+        }
+        assertEquals(java.util.Set.of(ACTIVE, INACTIVE, MembershipStatus.SUSPENDED, MembershipStatus.INVITED),
+                views.stream().map(OrganizationMembershipView::status).collect(java.util.stream.Collectors.toSet()));
+    }
+
+    @Test
+    void ownerSeesEveryNameAndEmail() {
+        var all = mixedOrganization();
+
+        var views = service.list(all.get(0).getUser().getId(), orgId);
+
+        assertAllNamesAndStatusesListed(all, views);
+        for (int i = 0; i < all.size(); i++) {
+            assertEquals(all.get(i).getUser().getEmail(), views.get(i).email());
+        }
+    }
+
+    @Test
+    void adminSeesEveryNameAndEmail() {
+        var all = mixedOrganization();
+
+        var views = service.list(all.get(1).getUser().getId(), orgId);
+
+        assertAllNamesAndStatusesListed(all, views);
+        for (int i = 0; i < all.size(); i++) {
+            assertEquals(all.get(i).getUser().getEmail(), views.get(i).email());
+        }
+    }
+
+    @Test
+    void plainMemberSeesEveryNameButNoEmail() {
+        var all = mixedOrganization();
+
+        var views = service.list(all.get(2).getUser().getId(), orgId);
+
+        assertAllNamesAndStatusesListed(all, views);
+        assertTrue(views.stream().allMatch(view -> view.email() == null), "no email may reach a plain member");
+    }
+
+    @Test
+    void plainMemberGetsNoEmailFromTheSingleMembershipEndpointEither() {
+        var all = mixedOrganization();
+
+        var view = service.get(all.get(2).getUser().getId(), orgId, all.get(0).getId());
+
+        assertEquals(all.get(0).getUser().getName(), view.name());
+        assertNull(view.email());
+    }
+
+    @Test
+    void ownerAndAdminGetTheEmailFromTheSingleMembershipEndpoint() {
+        var all = mixedOrganization();
+
+        assertEquals(all.get(2).getUser().getEmail(),
+                service.get(all.get(0).getUser().getId(), orgId, all.get(2).getId()).email());
+        assertEquals(all.get(2).getUser().getEmail(),
+                service.get(all.get(1).getUser().getId(), orgId, all.get(2).getId()).email());
+    }
+
+    @Test
+    void aDeactivatedOwnerOrAdminLosesBothAccessAndEmailVisibility() {
+        OrganizationMembership formerAdmin = membership(ORGANIZATION_ADMIN, INACTIVE);
+
+        assertStatus(HttpStatus.NOT_FOUND, () -> service.list(formerAdmin.getUser().getId(), orgId));
+    }
+
+    @Test
+    void getAlsoCarriesNameAndEmail() {
+        OrganizationMembership owner = membership(ORGANIZATION_OWNER, ACTIVE);
+        OrganizationMembership member = membership(ORGANIZATION_MEMBER, ACTIVE);
+
+        var got = service.get(owner.getUser().getId(), orgId, member.getId());
+
+        assertEquals(member.getUser().getName(), got.name());
+        assertEquals(member.getUser().getEmail(), got.email());
+    }
+
+    @Test
+    void aMemberOfOneOrganizationCannotListAnotherOrganizationsMembers() {
+        OrganizationMembership mine = membership(ORGANIZATION_OWNER, ACTIVE);   // owner of THIS organization only
+        UUID otherOrg = UUID.randomUUID();                                      // no membership there
+
+        assertStatus(HttpStatus.NOT_FOUND, () -> service.list(mine.getUser().getId(), otherOrg));
+
+        verify(memberships, never()).findByOrganizationIdOrderByCreatedAtAsc(otherOrg);
     }
 
     // ----- role changes --------------------------------------------------------------------------

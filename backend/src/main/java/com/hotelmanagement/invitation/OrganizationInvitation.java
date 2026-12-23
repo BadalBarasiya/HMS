@@ -6,6 +6,7 @@ import com.hotelmanagement.organization.OrganizationMembership;
 import com.hotelmanagement.organization.OrganizationRole;
 import com.hotelmanagement.user.User;
 import jakarta.persistence.*;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Objects;
@@ -23,6 +24,10 @@ import java.util.UUID;
  * <p>Allowed transitions: PENDING to ACCEPTED, DECLINED, CANCELLED or EXPIRED; PENDING to PENDING by
  * resend. ACCEPTED, DECLINED, CANCELLED and EXPIRED are final. Who may trigger a transition is decided by
  * the service layer, not here.
+ *
+ * <p>CANCELLED has two forms: cancelled by a user ({@link #cancel}, which records that user) and cancelled
+ * by the system ({@link #cancelBySystem}, which records no user, so {@code cancelledBy} stays null). The
+ * system never uses a stand-in user.
  */
 @Entity
 @Table(name = "organization_invitations")
@@ -186,6 +191,24 @@ public class OrganizationInvitation {
     }
 
     /**
+     * Cancels the invitation on behalf of the system, for example because the person who sent it is no
+     * longer allowed to invite. No user is recorded as the canceller ({@code cancelledBy} stays null): the
+     * system is not a user and no other person is blamed. Everything else matches {@link #cancel}: it is
+     * allowed while the stored status is still PENDING, even past the expiry time, and it sets the closed
+     * and updated times to {@code now}.
+     *
+     * @throws InvitationNotPendingException if the invitation was already closed or marked expired
+     */
+    public void cancelBySystem(Instant now) {
+        Objects.requireNonNull(now, "now");
+        requireStoredPending();
+        this.status = InvitationStatus.CANCELLED;
+        this.closedAt = now;
+        this.cancelledBy = null;
+        this.updatedAt = now;
+    }
+
+    /**
      * Sends the invitation again and starts a fresh expiry period. Works on a live invitation and on one
      * that has passed its expiry while still stored PENDING (the renewed invitation keeps its role).
      *
@@ -195,8 +218,10 @@ public class OrganizationInvitation {
     public void resend(Instant now) {
         Objects.requireNonNull(now, "now");
         requireStoredPending();
-        if (now.isBefore(lastSentAt.plus(TimingPolicy.INVITATION_RESEND_INTERVAL))) {
-            throw new InvitationResendTooSoonException("Invitation was sent too recently to send again");
+        Instant resendAllowedAt = lastSentAt.plus(TimingPolicy.INVITATION_RESEND_INTERVAL);
+        if (now.isBefore(resendAllowedAt)) {
+            throw new InvitationResendTooSoonException(
+                    "Invitation was sent too recently to send again", Duration.between(now, resendAllowedAt));
         }
         this.lastSentAt = now;
         this.sendCount = sendCount + 1;
@@ -231,6 +256,11 @@ public class OrganizationInvitation {
         if (status != InvitationStatus.PENDING) {
             throw new InvitationNotPendingException("Invitation is not pending");
         }
+    }
+
+    /** True when the invitation was cancelled by the system, not by a user. */
+    public boolean isCancelledBySystem() {
+        return status == InvitationStatus.CANCELLED && cancelledBy == null;
     }
 
     // ----- getters ---------------------------------------------------------------------------------

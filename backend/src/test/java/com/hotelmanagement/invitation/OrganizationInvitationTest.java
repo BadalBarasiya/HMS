@@ -295,6 +295,108 @@ class OrganizationInvitationTest {
         assertEquals(InvitationStatus.PENDING, invitation.getStatus());
     }
 
+    // ----- cancel by the system ------------------------------------------------------------------------------
+
+    @Test
+    void userCancelStillRecordsTheUserAndIsNotASystemCancellation() {
+        invitation.cancel(T0.plusSeconds(300), inviter);
+
+        assertSame(inviter, invitation.getCancelledBy());
+        assertFalse(invitation.isCancelledBySystem());
+        assertEquals(T0.plusSeconds(300), invitation.getUpdatedAt());
+    }
+
+    @Test
+    void systemCancelRecordsNoUserAndClosesTheInvitation() {
+        Instant now = T0.plusSeconds(300);
+
+        invitation.cancelBySystem(now);
+
+        assertEquals(InvitationStatus.CANCELLED, invitation.getStatus());
+        assertEquals(now, invitation.getClosedAt());
+        assertEquals(now, invitation.getUpdatedAt());
+        assertNull(invitation.getCancelledBy());
+        assertNull(invitation.getMembership());
+        assertTrue(invitation.isCancelledBySystem());
+        assertEquals(InvitationStatus.CANCELLED, invitation.effectiveStatus(now.plus(SEVEN_DAYS.multipliedBy(2))));
+    }
+
+    @Test
+    void bothCancelPathsLeaveTheOtherFieldsAlone() {
+        OrganizationInvitation byUser = fresh();
+        OrganizationInvitation bySystem = fresh();
+        Instant now = T0.plusSeconds(600);
+
+        byUser.cancel(now, inviter);
+        bySystem.cancelBySystem(now);
+
+        for (OrganizationInvitation result : List.of(byUser, bySystem)) {
+            assertEquals(InvitationStatus.CANCELLED, result.getStatus());
+            assertEquals(now, result.getClosedAt());
+            assertEquals(now, result.getUpdatedAt());
+            assertEquals(T0, result.getCreatedAt());
+            assertEquals(T0, result.getLastSentAt());
+            assertEquals(T0.plus(SEVEN_DAYS), result.getExpiresAt());
+            assertEquals(1, result.getSendCount());
+            assertEquals(OrganizationRole.ORGANIZATION_ADMIN, result.getRole());
+            assertSame(inviter, result.getInvitedBy());
+        }
+    }
+
+    @Test
+    void systemCancelIsAllowedAfterExpiryWhileStillStoredPending() {
+        Instant late = invitation.getExpiresAt().plus(Duration.ofDays(1));
+
+        invitation.cancelBySystem(late);
+
+        assertEquals(InvitationStatus.CANCELLED, invitation.getStatus());
+        assertEquals(late, invitation.getClosedAt());
+        assertNull(invitation.getCancelledBy());
+    }
+
+    @Test
+    void systemCancelAfterAnotherOutcomeIsRefusedAndChangesNothing() {
+        assertThrows(InvitationNotPendingException.class, () -> accepted().cancelBySystem(T0.plusSeconds(120)));
+        assertThrows(InvitationNotPendingException.class, () -> declined().cancelBySystem(T0.plusSeconds(120)));
+        assertThrows(InvitationNotPendingException.class, () -> cancelled().cancelBySystem(T0.plusSeconds(120)));
+        assertThrows(InvitationNotPendingException.class,
+                () -> markedExpired().cancelBySystem(T0.plus(Duration.ofDays(9))));
+
+        OrganizationInvitation userCancelled = cancelled();
+        assertThrows(InvitationNotPendingException.class, () -> userCancelled.cancelBySystem(T0.plusSeconds(500)));
+        assertSame(inviter, userCancelled.getCancelledBy());
+    }
+
+    @Test
+    void aSystemCancelledInvitationIsFinal() {
+        invitation.cancelBySystem(T0.plusSeconds(60));
+
+        assertThrows(InvitationNotPendingException.class, () -> invitation.cancelBySystem(T0.plusSeconds(120)));
+        assertThrows(InvitationNotPendingException.class, () -> invitation.cancel(T0.plusSeconds(120), inviter));
+        assertThrows(InvitationNotPendingException.class, () -> invitation.decline(T0.plusSeconds(120)));
+        assertThrows(InvitationNotPendingException.class,
+                () -> invitation.accept(T0.plusSeconds(120), membershipFor(invitation)));
+        assertThrows(InvitationNotPendingException.class, () -> invitation.resend(T0.plus(ONE_HOUR).plusSeconds(1)));
+        assertNull(invitation.getCancelledBy());
+    }
+
+    @Test
+    void systemCancelRequiresATimeAndLeavesTheInvitationPendingOnFailure() {
+        assertThrows(NullPointerException.class, () -> invitation.cancelBySystem(null));
+        assertEquals(InvitationStatus.PENDING, invitation.getStatus());
+        assertNull(invitation.getClosedAt());
+        assertFalse(invitation.isCancelledBySystem());
+    }
+
+    @Test
+    void onlyACancelledInvitationWithoutAUserCountsAsSystemCancelled() {
+        assertFalse(fresh().isCancelledBySystem());
+        assertFalse(declined().isCancelledBySystem());
+        assertFalse(accepted().isCancelledBySystem());
+        assertFalse(markedExpired().isCancelledBySystem());
+        assertFalse(cancelled().isCancelledBySystem());
+    }
+
     // ----- resend ---------------------------------------------------------------------------------------------
 
     @Test

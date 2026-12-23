@@ -61,6 +61,8 @@ class OrganizationMembershipApiIntegrationTest {
                 Map.of("email", inviteeEmail, "role", "ORGANIZATION_MEMBER"));
         assertEquals(HttpStatus.CREATED, added.getStatusCode(), added.getBody());
         String inviteeMembershipId = json(added).get("id").asText();
+        assertEquals(inviteeEmail, json(added).get("email").asText());
+        assertEquals("Membership Tester", json(added).get("name").asText());
 
         // 2. Adding the same user twice is a conflict.
         assertEquals(HttpStatus.CONFLICT, send(HttpMethod.POST, base, ownerToken,
@@ -68,6 +70,27 @@ class OrganizationMembershipApiIntegrationTest {
 
         // 3. Plain members can read the list but cannot add anyone.
         assertEquals(HttpStatus.OK, send(HttpMethod.GET, base, inviteeToken, null).getStatusCode());
+        // A plain member sees every name but no email: "email" is present and null.
+        ResponseEntity<String> memberView = send(HttpMethod.GET, base, inviteeToken, null);
+        JsonNode listed = json(memberView);
+        assertEquals(2, listed.size());
+        for (JsonNode member : listed) {
+            assertEquals(9, member.size(), member.toString());          // id, userId, organizationId, name, email, role, status, createdAt, updatedAt
+            assertEquals("Membership Tester", member.get("name").asText());
+            assertTrue(member.has("email") && member.get("email").isNull(), member.toString());
+            assertFalse(member.has("password") || member.has("passwordHash") || member.has("token") || member.has("active"));
+        }
+        assertFalse(memberView.getBody().contains(ownerEmail) || memberView.getBody().contains(inviteeEmail));
+        // The single-membership endpoint obeys the same rule.
+        assertTrue(json(send(HttpMethod.GET, base + "/" + ownerMembershipId, inviteeToken, null)).get("email").isNull());
+
+        // The owner sees every email.
+        List<String> ownerSeen = new ArrayList<>();
+        for (JsonNode member : json(send(HttpMethod.GET, base, ownerToken, null))) {
+            assertEquals(9, member.size(), member.toString());
+            ownerSeen.add(member.get("email").asText());
+        }
+        assertTrue(ownerSeen.contains(ownerEmail) && ownerSeen.contains(inviteeEmail), ownerSeen.toString());
         assertEquals(HttpStatus.FORBIDDEN, send(HttpMethod.POST, base, inviteeToken,
                 Map.of("email", outsiderEmail, "role", "ORGANIZATION_MEMBER")).getStatusCode());
 
@@ -81,6 +104,13 @@ class OrganizationMembershipApiIntegrationTest {
                 Map.of("email", outsiderEmail, "role", "ORGANIZATION_MEMBER"));
         assertEquals(HttpStatus.CREATED, outsiderAdded.getStatusCode(), outsiderAdded.getBody());
         String outsiderMembershipId = json(outsiderAdded).get("id").asText();
+        // Now an admin, the invitee sees every email (the add response itself already shows the new member's).
+        assertEquals(outsiderEmail, json(outsiderAdded).get("email").asText());
+        List<String> adminSeen = new ArrayList<>();
+        for (JsonNode member : json(send(HttpMethod.GET, base, inviteeToken, null))) {
+            adminSeen.add(member.get("email").asText());
+        }
+        assertTrue(adminSeen.containsAll(List.of(ownerEmail, inviteeEmail, outsiderEmail)), adminSeen.toString());
         assertEquals(HttpStatus.FORBIDDEN, send(HttpMethod.POST, base, inviteeToken,
                 Map.of("email", ownerEmail, "role", "ORGANIZATION_OWNER")).getStatusCode());
 

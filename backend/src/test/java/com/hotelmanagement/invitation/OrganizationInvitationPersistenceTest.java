@@ -21,6 +21,7 @@ import com.hotelmanagement.testsupport.RequireTestDatabase;
 import com.hotelmanagement.user.User;
 import com.hotelmanagement.user.UserRepository;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import java.time.Duration;
 import java.time.Instant;
@@ -120,6 +121,20 @@ class OrganizationInvitationPersistenceTest {
                 utc(createdAt), utc(createdAt), utc(expiresAt), utc(closedAt), utc(closedAt));
     }
 
+    /** Inserts an invitation row with plain SQL, so the database's own CHECK constraints are what answer. */
+    private void insertRawRow(
+            Organization organization, User invitee, User inviter, String status, Instant closedAt, User cancelledBy) {
+        jdbc.update("insert into organization_invitations "
+                        + "(id, organization_id, invited_user_id, invited_email, role, status, invited_by_user_id, "
+                        + "created_at, last_sent_at, send_count, expires_at, closed_at, cancelled_by_user_id, updated_at) "
+                        + "values (?, ?, ?, ?, 'ORGANIZATION_MEMBER', ?, ?, ?, ?, 1, ?, ?::timestamptz, ?::uuid, ?)",
+                UUID.randomUUID(), organization.getId(), invitee.getId(), invitee.getEmail(), status, inviter.getId(),
+                utc(T0), utc(T0), utc(T0.plus(Duration.ofDays(7))),
+                closedAt == null ? null : utc(closedAt).toString(),
+                cancelledBy == null ? null : cancelledBy.getId().toString(),
+                utc(T0));
+    }
+
     private static String violationText(Throwable failure) {
         return failure.getMessage() + " | " + NestedExceptionUtils.getMostSpecificCause(failure).getMessage();
     }
@@ -194,6 +209,153 @@ class OrganizationInvitationPersistenceTest {
         assertEquals(InvitationStatus.CANCELLED, cancelledLoaded.getStatus());
         assertEquals(T0.plusSeconds(900), cancelledLoaded.getClosedAt());
         assertEquals(inviter.getId(), cancelledLoaded.getCancelledBy().getId());
+    }
+
+    // ----- V7: system-initiated cancellation -------------------------------------------------------------------
+
+    @Test
+    void systemCancelledInvitationIsStoredWithoutACancellingUser() {
+        Organization organization = newOrganization();
+        OrganizationInvitation invitation = inviteMember(organization, newUser(), newUser(), T0);
+        Instant at = T0.plusSeconds(900);
+        invitation.cancelBySystem(at);
+        invitations.saveAndFlush(invitation);
+        UUID id = invitation.getId();
+
+        flushAndClear();
+        OrganizationInvitation loaded = invitations.findById(id).orElseThrow();
+
+        assertEquals(InvitationStatus.CANCELLED, loaded.getStatus());
+        assertEquals(at, loaded.getClosedAt());
+        assertEquals(at, loaded.getUpdatedAt());
+        assertNull(loaded.getCancelledBy());
+        assertTrue(loaded.isCancelledBySystem());
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from organization_invitations where id = ? and status = 'CANCELLED' "
+                        + "and cancelled_by_user_id is null and closed_at is not null", Integer.class, id));
+    }
+
+    @Test
+    void userCancelledInvitationStillStoresTheRealCancellingUser() {
+        Organization organization = newOrganization();
+        User inviter = newUser();
+        User otherManager = newUser();
+        OrganizationInvitation invitation = inviteMember(organization, newUser(), inviter, T0);
+        invitation.cancel(T0.plusSeconds(900), otherManager);
+        invitations.saveAndFlush(invitation);
+        UUID id = invitation.getId();
+
+        flushAndClear();
+        OrganizationInvitation loaded = invitations.findById(id).orElseThrow();
+
+        assertEquals(otherManager.getId(), loaded.getCancelledBy().getId());
+        assertFalse(loaded.isCancelledBySystem());
+        assertEquals(otherManager.getId(), jdbc.queryForObject(
+                "select cancelled_by_user_id from organization_invitations where id = ?", UUID.class, id));
+    }
+
+    @Test
+    void aSystemCancelledInvitationFreesTheSlotForANewPendingOne() {
+        Organization organization = newOrganization();
+        User invitee = newUser();
+        User inviter = newUser();
+        OrganizationInvitation first = inviteMember(organization, invitee, inviter, T0);
+        first.cancelBySystem(T0.plusSeconds(60));
+        invitations.saveAndFlush(first);
+
+        OrganizationInvitation second = inviteMember(organization, invitee, inviter, T0.plusSeconds(120));
+
+        assertEquals(InvitationStatus.PENDING, second.getStatus());
+    }
+
+    @Test
+    void anAuditEventForASystemCancellationHasNoActor() {
+        Organization organization = newOrganization();
+        OrganizationInvitation invitation = inviteMember(organization, newUser(), newUser(), T0);
+        invitation.cancelBySystem(T0.plusSeconds(60));
+        invitations.saveAndFlush(invitation);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("initiator", "SYSTEM");
+        details.put("reason", "INVITER_NO_LONGER_AUTHORIZED");
+        audits.save(AuditEvent.of(T0.plusSeconds(60), null, AuditAction.INVITATION_CANCELLED,
+                organization.getId(), AuditSubjectType.INVITATION, invitation.getId(), details));
+
+        flushAndClear();
+        AuditEvent loaded = audits.findBySubjectTypeAndSubjectIdOrderByOccurredAtAsc(
+                AuditSubjectType.INVITATION, invitation.getId()).get(0);
+
+        assertNull(loaded.getActorUserId());
+        assertEquals(AuditAction.INVITATION_CANCELLED, loaded.getAction());
+        assertEquals(organization.getId(), loaded.getOrganizationId());
+        assertEquals("SYSTEM", loaded.getDetails().get("initiator"));
+        assertEquals("INVITER_NO_LONGER_AUTHORIZED", loaded.getDetails().get("reason"));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from audit_events where subject_id = ? and actor_user_id is null", Integer.class,
+                invitation.getId()));
+    }
+
+    @Test
+    void migrationV7IsAppliedAndReplacedTheOldCancelledByConstraint() {
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from flyway_schema_history where version = '7' and success", Integer.class));
+        assertEquals(0, jdbc.queryForObject(
+                "select count(*) from pg_constraint where conrelid = 'organization_invitations'::regclass "
+                        + "and conname = 'organization_invitations_cancelled_by_consistency'", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from pg_constraint where conrelid = 'organization_invitations'::regclass "
+                        + "and conname = 'organization_invitations_cancelled_by_only_when_cancelled'", Integer.class));
+        // The rest of the invitation rules are untouched.
+        for (String kept : List.of("organization_invitations_closed_consistency",
+                "organization_invitations_accepted_before_expiry",
+                "organization_invitations_membership_only_when_accepted")) {
+            assertEquals(1, jdbc.queryForObject(
+                    "select count(*) from pg_constraint where conrelid = 'organization_invitations'::regclass "
+                            + "and conname = ?", Integer.class, kept), kept);
+        }
+    }
+
+    @Test
+    void theDatabaseAcceptsASystemCancelledRowAndStillRequiresClosedAtForCancelled() {
+        Organization organization = newOrganization();
+        User invitee = newUser();
+        User inviter = newUser();
+
+        // Control: CANCELLED, closed, no cancelling user (system) is now accepted.
+        insertRawRow(organization, invitee, inviter, "CANCELLED", T0.plusSeconds(60), null);
+        // Control: CANCELLED, closed, with a cancelling user is still accepted.
+        insertRawRow(organization, invitee, inviter, "CANCELLED", T0.plusSeconds(60), inviter);
+
+        DataIntegrityViolationException failure = assertThrows(DataIntegrityViolationException.class,
+                () -> insertRawRow(organization, invitee, inviter, "CANCELLED", null, null));
+
+        assertTrue(violationText(failure).contains("organization_invitations_closed_consistency"),
+                violationText(failure));
+    }
+
+    @Test
+    void theDatabaseRejectsACancellingUserOnAnInvitationThatIsNotCancelled() {
+        Organization organization = newOrganization();
+        User invitee = newUser();
+        User inviter = newUser();
+
+        DataIntegrityViolationException failure = assertThrows(DataIntegrityViolationException.class,
+                () -> insertRawRow(organization, invitee, inviter, "PENDING", null, inviter));
+
+        assertTrue(violationText(failure).contains("organization_invitations_cancelled_by_only_when_cancelled"),
+                violationText(failure));
+    }
+
+    @Test
+    void theDatabaseRejectsACancellingUserOnADeclinedInvitation() {
+        Organization organization = newOrganization();
+        User invitee = newUser();
+        User inviter = newUser();
+
+        DataIntegrityViolationException failure = assertThrows(DataIntegrityViolationException.class,
+                () -> insertRawRow(organization, invitee, inviter, "DECLINED", T0.plusSeconds(60), inviter));
+
+        assertTrue(violationText(failure).contains("organization_invitations_cancelled_by_only_when_cancelled"),
+                violationText(failure));
     }
 
     @Test
@@ -489,6 +651,24 @@ class OrganizationInvitationPersistenceTest {
 
         assertEquals(invitation.getId(), invitations.findByIdForUpdate(invitation.getId()).orElseThrow().getId());
         assertFalse(invitations.findByIdForUpdate(UUID.randomUUID()).isPresent());
+    }
+
+    @Test
+    void locksAnInvitationOnlyThroughTheOrganizationItBelongsTo() {
+        Organization orgA = newOrganization();
+        Organization orgB = newOrganization();
+        OrganizationInvitation invitation = inviteMember(orgA, newUser(), newUser(), T0);
+        UUID id = invitation.getId();
+        flushAndClear();
+
+        OrganizationInvitation locked = invitations.findByIdAndOrganizationIdForUpdate(id, orgA.getId()).orElseThrow();
+        assertEquals(id, locked.getId());
+        assertEquals(LockModeType.PESSIMISTIC_WRITE, entityManager.getLockMode(locked));
+
+        // Another organization's id, an unknown invitation and an unknown organization all find nothing.
+        assertFalse(invitations.findByIdAndOrganizationIdForUpdate(id, orgB.getId()).isPresent());
+        assertFalse(invitations.findByIdAndOrganizationIdForUpdate(UUID.randomUUID(), orgA.getId()).isPresent());
+        assertFalse(invitations.findByIdAndOrganizationIdForUpdate(id, UUID.randomUUID()).isPresent());
     }
 
     @Test

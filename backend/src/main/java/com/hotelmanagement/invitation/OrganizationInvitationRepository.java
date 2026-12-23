@@ -28,6 +28,16 @@ public interface OrganizationInvitationRepository extends JpaRepository<Organiza
     @Query("select i from OrganizationInvitation i where i.id = :id")
     Optional<OrganizationInvitation> findByIdForUpdate(@Param("id") UUID id);
 
+    /**
+     * Loads an invitation of this organization with a row lock. Scoped by BOTH the invitation id and the
+     * organization id, so an invitation of another organization is never returned (or locked), whatever id
+     * the caller passes. Lock order for invitation work: the organization row first, then this invitation.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select i from OrganizationInvitation i where i.id = :id and i.organization.id = :organizationId")
+    Optional<OrganizationInvitation> findByIdAndOrganizationIdForUpdate(
+            @Param("id") UUID id, @Param("organizationId") UUID organizationId);
+
     /** The stored-PENDING invitation for this user in this organization, if any (it may be past expiry). */
     Optional<OrganizationInvitation> findByOrganizationIdAndInvitedUserIdAndStatus(
             UUID organizationId, UUID invitedUserId, InvitationStatus status);
