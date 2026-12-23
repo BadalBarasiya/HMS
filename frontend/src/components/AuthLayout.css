@@ -77,6 +77,10 @@
 }
 
 .auth-submit:disabled { opacity: .7; cursor: not-allowed; }
+/* Verification result area: a programmatic focus target (not a control), and live regions that stay mounted.
+   An empty live region is pulled up by the grid gap so it adds no blank space. */
+.verify-result:focus { outline: none; }
+.auth-live:empty { margin-bottom: -18px; }
 .auth-submit:disabled:hover { background: #3659db; }
 .auth-notice.success { color: #1d6b43; background: #e8f6ee; }
 .auth-notice.error { color: #b32638; background: #fdecee; }

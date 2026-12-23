@@ -166,3 +166,41 @@
 
 .popover .signout-button { display: block; width: 100%; margin-top: 12px; padding: 8px 10px; border: 1px solid #e0e6f0; border-radius: 8px; background: white; color: #b32638; font-weight: 600; font-size: 13px; cursor: pointer; text-align: center; }
 .popover .signout-button:hover { background: #fdecee; }
+
+/* Email verification banner (dashboard) */
+.verify-banner { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 20px; padding: 14px 16px; border: 1px solid #f0d3a1; border-radius: 10px; background: #fff1dc; color: #7a4a08; }
+.verify-banner-icon { flex-shrink: 0; margin-top: 2px; color: #a9690e; }
+.verify-banner-body { flex: 1; min-width: 0; }
+.verify-banner-title { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.3; color: #6b4107; }
+.verify-banner p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.verify-banner-message { padding: 7px 10px; border-radius: 7px; font-weight: 600; }
+.verify-banner-message.success { background: #e5f6ef; color: #17664f; }
+.verify-banner-message.warn { background: #fff; color: #7a4a08; }
+.verify-banner-message.error { background: #fdecee; color: #b32638; }
+.verify-banner-action { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+.verify-banner-button { min-height: 38px; padding: 0 15px; border: 0; border-radius: 8px; background: #a9690e; color: #fff; font-size: 13px; font-weight: 650; white-space: nowrap; }
+.verify-banner-button:hover:not(:disabled) { background: #8f580a; }
+.verify-banner-button:focus-visible {
+  outline: 3px solid #6b4107;
+  outline-offset: 2px;
+}
+.verify-banner-button:disabled { opacity: .65; cursor: not-allowed; }
+.verify-banner-countdown { font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+@media (max-width: 680px) {
+  .verify-banner { flex-wrap: wrap; }
+  .verify-banner-body { flex-basis: calc(100% - 40px); }
+  .verify-banner-action { width: 100%; align-items: stretch; }
+  .verify-banner-button { width: 100%; }
+  .verify-banner-countdown { text-align: center; }
+}
+
+/* Account information could not be loaded (dashboard) */
+.profile-error { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; margin-bottom: 20px; padding: 12px 15px; border: 1px solid #f0c3c9; border-radius: 10px; background: #fdecee; color: #b32638; }
+.profile-error p { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.5; }
+.profile-error-button { flex-shrink: 0; min-height: 36px; padding: 0 15px; border: 0; border-radius: 8px; background: #b32638; color: #fff; font-size: 13px; font-weight: 650; }
+.profile-error-button:hover:not(:disabled) { background: #98202f; }
+.profile-error-button:focus-visible { outline: 3px solid #6b1420; outline-offset: 2px; }
+@media (max-width: 680px) {
+  .profile-error { flex-direction: column; align-items: stretch; }
+  .profile-error-button { width: 100%; }
+}
