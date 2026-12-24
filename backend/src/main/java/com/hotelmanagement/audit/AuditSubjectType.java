@@ -4,5 +4,8 @@ package com.hotelmanagement.audit;
 public enum AuditSubjectType {
     USER,
     INVITATION,
-    MEMBERSHIP
+    MEMBERSHIP,
+    HOTEL,
+    ROOM_TYPE,
+    ROOM
 }

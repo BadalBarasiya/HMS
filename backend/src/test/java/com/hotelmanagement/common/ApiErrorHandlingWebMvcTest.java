@@ -25,6 +25,9 @@ import com.hotelmanagement.auth.LoginService;
 import com.hotelmanagement.auth.RestAuthenticationEntryPoint;
 import com.hotelmanagement.auth.verification.EmailVerificationService;
 import com.hotelmanagement.config.SecurityConfig;
+import com.hotelmanagement.hotel.CreateHotelRequest;
+import com.hotelmanagement.hotel.HotelController;
+import com.hotelmanagement.hotel.HotelService;
 import com.hotelmanagement.organization.OrganizationController;
 import com.hotelmanagement.organization.OrganizationMembershipController;
 import com.hotelmanagement.organization.OrganizationMembershipService;
@@ -54,6 +57,7 @@ import org.springframework.web.server.ResponseStatusException;
 @WebMvcTest(controllers = {
         AuthController.class,
         OrganizationController.class,
+        HotelController.class,
         OrganizationMembershipController.class})
 @Import({SecurityConfig.class, RestAuthenticationEntryPoint.class})
 class ApiErrorHandlingWebMvcTest {
@@ -66,6 +70,7 @@ class ApiErrorHandlingWebMvcTest {
     @MockitoBean JwtService jwtService;
     @MockitoBean UserRepository userRepository;
     @MockitoBean OrganizationService organizationService;
+    @MockitoBean HotelService hotelService;
     @MockitoBean OrganizationMembershipService membershipService;
     @MockitoBean AuthService authService;
     @MockitoBean LoginService loginService;
@@ -128,7 +133,7 @@ class ApiErrorHandlingWebMvcTest {
 
     @Test
     void unknownOrganizationIs404WithItsMessage() throws Exception {
-        when(organizationService.listHotels(any(), any()))
+        when(hotelService.list(any(), any()))
                 .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found"));
 
         mockMvc.perform(get("/api/organizations/" + UNKNOWN_ORG + "/hotels").header("Authorization", BEARER))
@@ -204,7 +209,7 @@ class ApiErrorHandlingWebMvcTest {
 
     @Test
     void unexpectedFailureIs500WithAGenericMessageOnly() throws Exception {
-        when(organizationService.listHotels(any(), any()))
+        when(hotelService.list(any(), any()))
                 .thenThrow(new IllegalStateException("db password is hunter2"));
 
         mockMvc.perform(get("/api/organizations/" + UNKNOWN_ORG + "/hotels").header("Authorization", BEARER))
@@ -247,19 +252,19 @@ class ApiErrorHandlingWebMvcTest {
     @Test
     void hotelEndpointsPassTheAuthenticatedUserAndThePathOrganization() throws Exception {
         UUID orgId = UUID.fromString(UNKNOWN_ORG);
-        when(organizationService.listHotels(any(), any())).thenReturn(List.of());
+        when(hotelService.list(any(), any())).thenReturn(List.of());
 
         mockMvc.perform(get("/api/organizations/" + UNKNOWN_ORG + "/hotels").header("Authorization", BEARER))
                 .andExpect(status().isOk());
 
-        verify(organizationService).listHotels(eq(userId), eq(orgId));
+        verify(hotelService).list(eq(userId), eq(orgId));
     }
 
     @Test
     void roleRestrictionsFromTheServiceReachTheClientAs403() throws Exception {
         when(organizationService.renameOrganization(any(), any(), any()))
                 .thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "Your organization role does not allow this action"));
-        when(organizationService.createHotel(any(), any(), any()))
+        when(hotelService.create(any(), any(), any(CreateHotelRequest.class)))
                 .thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "Your organization role does not allow this action"));
 
         mockMvc.perform(put("/api/organizations/" + UNKNOWN_ORG).header("Authorization", BEARER)
