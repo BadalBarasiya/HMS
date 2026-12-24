@@ -6,6 +6,7 @@ import Sidebar from './Sidebar'
 import Header from './Header'
 import VerifyEmailBanner from './VerifyEmailBanner'
 import { fetchCurrentUser, selectCurrentUser, selectIsAuthenticated, selectUserStatus } from '../store/authSlice'
+import { loadOrganizations } from '../store/organizationSlice'
 
 export default function DashboardLayout() {
   const [open, setOpen] = useState(false)
@@ -26,6 +27,15 @@ export default function DashboardLayout() {
   useEffect(() => {
     if (authenticated && userStatus === 'idle') dispatch(fetchCurrentUser())
   }, [authenticated, userStatus, dispatch])
+
+  // Load the user's organizations once their profile (and so their id) is known, and again for another user who
+  // signs in later. The remembered selection is per user id, so it cannot be read before that. loadOrganizations
+  // skips the request when the list is already loading or loaded for this user, so renders, StrictMode and
+  // profile refreshes never cause a second request. A failed load is not retried automatically.
+  const userId = user?.id
+  useEffect(() => {
+    if (authenticated && userId) dispatch(loadOrganizations({ userId }))
+  }, [authenticated, userId, dispatch])
 
   // While the profile we hold says the email is not verified, check /me again whenever this tab becomes
   // visible. This catches a verification done in another tab (each tab has its own session, so this tab

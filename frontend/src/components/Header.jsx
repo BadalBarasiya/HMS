@@ -4,6 +4,7 @@ import { useDispatch } from 'react-redux'
 import { Bell, ChevronDown, ChevronRight, Menu, UserRound } from 'lucide-react'
 import { navigation } from '../data/navigation'
 import { signedOut } from '../store/authSlice'
+import OrganizationSwitcher from './OrganizationSwitcher'
 
 export default function Header({ onMenu }) {
   const { pathname } = useLocation()
@@ -24,6 +25,7 @@ export default function Header({ onMenu }) {
         <strong>{page?.label || 'Page'}</strong>
       </div>
       <div className="header-actions">
+        <OrganizationSwitcher />
         <div className="popover-wrap">
           <button className="icon-button" aria-label="Notifications" aria-expanded={menu === 'notifications'} onClick={() => toggle('notifications')}><Bell size={20} /></button>
           {menu === 'notifications' && <div className="popover"><strong>Notifications</strong><p>No notifications to display.</p></div>}

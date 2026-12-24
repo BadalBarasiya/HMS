@@ -1,0 +1,42 @@
+.membership-panel .panel-heading { align-items: center; flex-wrap: wrap; }
+.membership-tabs { display: flex; gap: 18px; padding: 0 21px; border-bottom: 1px solid #e5eaf2; }
+.membership-tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 10px 2px; color: #65748b; font-size: 13px; font-weight: 600; }
+.membership-tabs button[aria-pressed="true"] { color: #3659db; border-bottom-color: #3659db; }
+.member-identity strong, .member-identity small { display: block; }
+.member-identity strong { color: #263550; font-size: 13px; font-weight: 650; }
+.member-identity small { color: #718098; font-size: 11px; margin-top: 2px; }
+.invitation-badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 20px; padding: 4px 9px; font-size: 11px; font-weight: 650; }
+.invitation-badge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.invitation-badge.pending { color: #8b590e; background: #fff1dc; }
+.invitation-badge.accepted { color: #17664f; background: #e5f6ef; }
+.invitation-badge.muted { color: #596980; background: #edf1f6; }
+.invitation-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.invitation-actions button { border: 0; background: transparent; color: #3659db; font-size: 12px; font-weight: 600; }
+.invitation-actions button:hover { text-decoration: underline; }
+.membership-message { padding: 18px 21px; font-size: 13px; color: #65748b; }
+.membership-notice { margin: 12px 21px; padding: 10px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; }
+.membership-notice.success { background: #e5f6ef; color: #17664f; }
+.membership-notice.warning { background: #fff1dc; color: #7a4a08; }
+.member-primary, .member-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-radius: 8px; padding: 9px 13px; font-size: 13px; font-weight: 650; }
+.member-primary { border: 1px solid #3659db; background: #3659db; color: #fff; }
+.member-secondary { border: 1px solid #cfd8e6; background: #fff; color: #44536d; }
+.member-dialog { width: min(420px, calc(100% - 32px)); max-width: none; max-height: calc(100% - 32px); overflow-y: auto; margin: auto; padding: 22px; border: 1px solid #dce3ee; border-radius: 15px; background: #fff; color: #24324a; box-shadow: 0 15px 45px #14213d30; }
+.member-dialog::backdrop { background: #14213d75; }
+.member-dialog-heading { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+.member-dialog-heading h2 { font-size: 20px; font-weight: 700; letter-spacing: -.5px; }
+.member-dialog-heading p { color: #65748b; font-size: 13px; margin-top: 3px; }
+.member-dialog-close { border: 0; background: transparent; color: #65748b; padding: 4px; align-self: flex-start; }
+.member-dialog-form, .member-dialog-form label { display: grid; gap: 7px; }
+.member-dialog-form { gap: 16px; }
+.member-dialog-form label { font-size: 13px; font-weight: 600; color: #44536d; }
+.member-dialog-form input, .member-dialog-form select { width: 100%; border: 1px solid #cfd8e6; border-radius: 8px; padding: 9px 11px; color: #24324a; background: #fff; font-size: 14px; }
+.member-dialog-actions { display: flex; justify-content: flex-end; gap: 9px; }
+.member-dialog-error { color: #b32638; font-size: 13px; }
+.member-dialog-form [aria-invalid="true"] { border-color: #b32638; }
+@media (max-width: 480px) {
+  .member-dialog { padding: 16px; }
+  .member-dialog-actions { flex-wrap: wrap; }
+  .membership-tabs { padding: 0 15px; }
+}
+.membership-notice.error { background: #fdebee; color: #a11d2e; }
+.member-email-hidden { font-style: italic; }

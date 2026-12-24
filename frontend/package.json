@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
+    "test": "node --test tests/membership.test.js tests/membershipApi.test.js tests/membershipIntegration.test.js tests/organizationSelection.test.js",
     "preview": "vite preview"
   },
   "dependencies": {
