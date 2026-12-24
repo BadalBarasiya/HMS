@@ -71,6 +71,12 @@ public class InvitationExceptionHandler {
                 "The person who sent this invitation is no longer allowed to invite", "INVITER_NO_LONGER_AUTHORIZED");
     }
 
+    @ExceptionHandler(MembershipSuspendedException.class)
+    public ResponseEntity<ApiError> handleMembershipSuspended(MembershipSuspendedException exception) {
+        return error(HttpStatus.FORBIDDEN,
+                "Your membership in this organization is suspended", "MEMBERSHIP_SUSPENDED");
+    }
+
     private static ResponseEntity<ApiError> rateLimited(String message, Duration retryAfter) {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds(retryAfter)))

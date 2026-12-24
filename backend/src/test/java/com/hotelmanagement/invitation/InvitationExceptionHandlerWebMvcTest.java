@@ -68,6 +68,7 @@ class InvitationExceptionHandlerWebMvcTest {
                 case "already-pending" -> new InvitationAlreadyPendingException(SECRET_DETAIL);
                 case "already-member" -> new AlreadyMemberException(SECRET_DETAIL);
                 case "inviter" -> new InviterNoLongerAuthorizedException(SECRET_DETAIL);
+                case "suspended" -> new MembershipSuspendedException(SECRET_DETAIL);
                 case "email-already-verified" -> new EmailAlreadyVerifiedException();
                 case "plain-state" -> new IllegalStateException(SECRET_DETAIL);
                 case "plain-argument" -> new IllegalArgumentException(SECRET_DETAIL);
@@ -162,9 +163,16 @@ class InvitationExceptionHandlerWebMvcTest {
     }
 
     @Test
+    void aSuspendedMembershipIs403() throws Exception {
+        call("suspended").andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("MEMBERSHIP_SUSPENDED"))
+                .andExpect(content().string(not(containsString(SECRET_DETAIL))));
+    }
+
+    @Test
     void responsesNeverCarryTheExceptionMessage() throws Exception {
         for (String kind : new String[] {"expired", "not-pending", "resend-1h", "cooldown-90m", "limit",
-                "already-pending", "already-member", "inviter"}) {
+                "already-pending", "already-member", "inviter", "suspended"}) {
             call(kind).andExpect(content().string(not(containsString(SECRET_DETAIL))));
         }
     }

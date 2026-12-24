@@ -20,10 +20,23 @@ public interface OrganizationInvitationRepository extends JpaRepository<Organiza
     /** The invited user's own invitation, or empty (also when it belongs to someone else). */
     Optional<OrganizationInvitation> findByIdAndInvitedUserId(UUID id, UUID invitedUserId);
 
+    /**
+     * Only the organization id of the invited user's own invitation, or empty (also when it belongs to someone
+     * else). A scalar query, so no invitation entity is loaded or locked: accept and decline use it to learn which
+     * organization row to lock FIRST. Never use {@link #findByIdForUpdate} for that: it would lock the invitation
+     * before the organization and break the agreed lock order.
+     */
+    @Query("select i.organization.id from OrganizationInvitation i where i.id = :id and i.invitedUser.id = :userId")
+    Optional<UUID> findOrganizationIdByIdAndInvitedUserId(@Param("id") UUID id, @Param("userId") UUID userId);
+
     /** An invitation of this organization, or empty (also when it belongs to another organization). */
     Optional<OrganizationInvitation> findByIdAndOrganizationId(UUID id, UUID organizationId);
 
-    /** Loads the invitation with a row lock so accept, decline, cancel and resend run one at a time. */
+    /**
+     * DO NOT USE for invitation work: it locks the invitation without its organization, so a caller that already
+     * holds (or later takes) the organization lock would lock in the wrong order and could deadlock. Use
+     * {@link #findByIdAndOrganizationIdForUpdate} after locking the organization row.
+     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select i from OrganizationInvitation i where i.id = :id")
     Optional<OrganizationInvitation> findByIdForUpdate(@Param("id") UUID id);

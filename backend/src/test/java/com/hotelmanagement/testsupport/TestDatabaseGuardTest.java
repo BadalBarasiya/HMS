@@ -252,7 +252,9 @@ class TestDatabaseGuardTest {
             "com.hotelmanagement.invitation.OrganizationInvitationPersistenceTest",
             "com.hotelmanagement.invitation.InvitationServiceIntegrationTest",
             "com.hotelmanagement.invitation.InvitationServiceLockWaitIntegrationTest",
-            "com.hotelmanagement.invitation.InvitationApiIntegrationTest"})
+            "com.hotelmanagement.invitation.InvitationDecisionIntegrationTest",
+            "com.hotelmanagement.invitation.InvitationDecisionLockWaitIntegrationTest",
+            "com.hotelmanagement.invitation.InvitationDecisionApiIntegrationTest"})
     void everyPostgresIntegrationTestCarriesTheGuard(String className) throws Exception {
         Class<?> testClass = Class.forName(className);
         assertTrue(testClass.isAnnotationPresent(RequireTestDatabase.class),

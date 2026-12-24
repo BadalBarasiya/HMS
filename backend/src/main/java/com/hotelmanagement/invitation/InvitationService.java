@@ -36,8 +36,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Organization invitations, as seen by the organization's owners and admins, and by the invited user's inbox.
- * Accepting and declining are NOT here yet.
+ * Organization invitations, as seen by the organization's owners and admins, and by the invited user's inbox,
+ * including the invited user's decisions to accept or decline (see the section on accept and decline below).
  *
  * <p><b>Who may do what.</b> Only an ACTIVE owner or admin of the organization may create, list, view, resend or
  * cancel its invitations (404 if they have no ACTIVE membership there, 403 for a plain member). An owner may
@@ -108,6 +108,28 @@ public class InvitationService {
 
     /** What a changing transaction hands to the (post-commit) email step. */
     private record Prepared(InvitationView view, String toEmail, String inviteeName, String inviterName) {}
+
+    /**
+     * The outcome of a decision transaction. A failure that must be reported to the caller AFTER something was
+     * committed (an expiry marker, a system cancellation) is carried here and thrown once the transaction is over;
+     * throwing it inside would roll the committed state back.
+     */
+    private record Decision(InvitationDecisionView view, RuntimeException failure) {
+        static Decision succeeded(InvitationDecisionView view) {
+            return new Decision(view, null);
+        }
+
+        static Decision committedThenFailed(RuntimeException failure) {
+            return new Decision(null, failure);
+        }
+
+        InvitationDecisionView resolve() {
+            if (failure != null) {
+                throw failure;
+            }
+            return view;
+        }
+    }
 
     /** The authorized actor, with the organization row that is now locked. */
     private record Actor(User user, OrganizationMembership membership, Organization organization) {}
@@ -292,6 +314,218 @@ public class InvitationService {
         return readTx.execute(status -> invitations.findLiveForInvitedUser(userId, databaseTime.now()).stream()
                 .map(ReceivedInvitationView::from)
                 .toList());
+    }
+
+    // ------------------------------------------------------------------------------------------ accept / decline
+
+    /**
+     * The invited user accepts their own invitation: an ACTIVE membership is created, or an INACTIVE one is
+     * reactivated with the invited role. Only the signed-in user's id is used; the invitation id is the only other
+     * input, and an invitation that is not theirs is simply "not found".
+     *
+     * <p>Lock order: organization row, then the invitation row (scoped to that organization); the user, the
+     * inviter and the memberships are read after both locks, and {@link DatabaseTime#now()} after that. The
+     * organization id is learned first from a scalar query that loads and locks nothing.
+     *
+     * <p>Two outcomes are COMMITTED before their exception is thrown: an invitation past its expiry is marked
+     * EXPIRED (410), and an invitation whose inviter may no longer invite, or may no longer manage the invitee's
+     * inactive membership, is cancelled by the system (409 INVITER_NO_LONGER_AUTHORIZED); likewise an invitation
+     * for a user who is meanwhile already a member is cancelled by the system (409 ALREADY_MEMBER).
+     *
+     * @throws org.springframework.web.server.ResponseStatusException 404 (not the user's invitation, or the
+     *         invitation's email no longer matches the user's)
+     * @throws com.hotelmanagement.auth.verification.EmailNotVerifiedException the user's email is not verified
+     * @throws InvitationExpiredException the invitation has expired (it is now marked EXPIRED)
+     * @throws InvitationNotPendingException already accepted, declined or cancelled
+     * @throws InviterNoLongerAuthorizedException see above (the invitation is now CANCELLED by the system)
+     * @throws AlreadyMemberException the user already has an ACTIVE (or legacy INVITED) membership
+     * @throws MembershipSuspendedException the user's membership is SUSPENDED (nothing is changed)
+     */
+    public InvitationDecisionView accept(UUID userId, UUID invitationId) {
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(invitationId, "invitationId");
+        UUID organizationId = locateOwnInvitation(userId, invitationId, true);
+        return tx.execute(status -> acceptLocked(userId, organizationId, invitationId)).resolve();
+    }
+
+    /**
+     * The invited user declines their own invitation. A verified email is NOT required (declining only closes
+     * their own invitation). Same lock order, time rule and error answers as {@link #accept} for ownership,
+     * expiry and closed invitations. Declining starts the one-hour decline cooldown for new invitations.
+     */
+    public InvitationDecisionView decline(UUID userId, UUID invitationId) {
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(invitationId, "invitationId");
+        UUID organizationId = locateOwnInvitation(userId, invitationId, false);
+        return tx.execute(status -> declineLocked(userId, organizationId, invitationId)).resolve();
+    }
+
+    /**
+     * A cheap refusal in its own short transaction, BEFORE any lock: finds the organization of the user's OWN
+     * invitation (404 for any other id, so existence is never revealed) and checks the user. Loads no invitation
+     * entity. The decisions that count are taken again under the locks.
+     */
+    private UUID locateOwnInvitation(UUID userId, UUID invitationId, boolean requireVerifiedEmail) {
+        return readTx.execute(status -> {
+            UUID organizationId = invitations.findOrganizationIdByIdAndInvitedUserId(invitationId, userId)
+                    .orElseThrow(InvitationService::invitationNotFound);
+            User user = users.findById(userId).filter(User::isActive)
+                    .orElseThrow(InvitationService::invitationNotFound);
+            if (requireVerifiedEmail) {
+                access.requireVerifiedEmail(user);
+            }
+            return organizationId;
+        });
+    }
+
+    private Decision acceptLocked(UUID userId, UUID organizationId, UUID invitationId) {
+        Organization organization = organizations.findByIdForUpdate(organizationId)
+                .orElseThrow(InvitationService::invitationNotFound);
+        OrganizationInvitation invitation = invitations.findByIdAndOrganizationIdForUpdate(invitationId, organizationId)
+                .orElseThrow(InvitationService::invitationNotFound);
+        User user = requireInvitee(invitation, userId);
+        access.requireVerifiedEmail(user);
+
+        Instant now = databaseTime.now();            // after both locks
+        Decision closed = refuseUnlessPending(invitation, now, organizationId);
+        if (closed != null) {
+            return closed;
+        }
+
+        OrganizationMembership inviterMembership = findAuthorizedInviterMembership(invitation, organizationId);
+        if (inviterMembership == null) {
+            return cancelBySystemThenFail(invitation, now, organizationId, "INVITER_NOT_AUTHORIZED",
+                    new InviterNoLongerAuthorizedException("The inviter may no longer invite"));
+        }
+
+        Optional<OrganizationMembership> existing = memberships.findByUserIdAndOrganizationId(userId, organizationId);
+        boolean reactivated = false;
+        OrganizationMembership membership;
+        if (existing.isEmpty()) {
+            membership = createMembership(user, organization, invitation.getRole());
+            audits.save(AuditEvent.of(now, userId, AuditAction.MEMBERSHIP_CREATED, organizationId,
+                    AuditSubjectType.MEMBERSHIP, membership.getId(),
+                    Map.of("role", invitation.getRole().name(), "source", "INVITATION")));
+        } else {
+            membership = existing.get();
+            switch (membership.getStatus()) {
+                case ACTIVE, INVITED -> {
+                    return cancelBySystemThenFail(invitation, now, organizationId, "ALREADY_MEMBER",
+                            new AlreadyMemberException("The user is already a member of the organization"));
+                }
+                case SUSPENDED -> throw new MembershipSuspendedException("The membership is suspended");
+                case INACTIVE -> {
+                    if (!OrganizationAccessService.mayManage(inviterMembership.getRole(), membership.getRole())) {
+                        return cancelBySystemThenFail(invitation, now, organizationId, "INVITER_CANNOT_MANAGE_MEMBERSHIP",
+                                new InviterNoLongerAuthorizedException("The inviter may not manage this membership"));
+                    }
+                    membership.changeRole(invitation.getRole());
+                    membership.changeStatus(MembershipStatus.ACTIVE);
+                    memberships.saveAndFlush(membership);
+                    reactivated = true;
+                    audits.save(AuditEvent.of(now, userId, AuditAction.MEMBERSHIP_REACTIVATED, organizationId,
+                            AuditSubjectType.MEMBERSHIP, membership.getId(),
+                            Map.of("role", invitation.getRole().name(), "source", "INVITATION")));
+                }
+            }
+        }
+
+        invitation.accept(now, membership);
+        invitations.saveAndFlush(invitation);
+        audits.save(AuditEvent.of(now, userId, AuditAction.INVITATION_ACCEPTED, organizationId,
+                AuditSubjectType.INVITATION, invitation.getId(),
+                Map.of("role", invitation.getRole().name(), "membershipId", membership.getId().toString(),
+                        "reactivated", reactivated)));
+        return Decision.succeeded(InvitationDecisionView.accepted(invitation, membership, reactivated));
+    }
+
+    private Decision declineLocked(UUID userId, UUID organizationId, UUID invitationId) {
+        organizations.findByIdForUpdate(organizationId).orElseThrow(InvitationService::invitationNotFound);
+        OrganizationInvitation invitation = invitations.findByIdAndOrganizationIdForUpdate(invitationId, organizationId)
+                .orElseThrow(InvitationService::invitationNotFound);
+        requireInvitee(invitation, userId);
+
+        Instant now = databaseTime.now();            // after both locks
+        Decision closed = refuseUnlessPending(invitation, now, organizationId);
+        if (closed != null) {
+            return closed;
+        }
+
+        invitation.decline(now);
+        invitations.saveAndFlush(invitation);
+        audits.save(AuditEvent.of(now, userId, AuditAction.INVITATION_DECLINED, organizationId,
+                AuditSubjectType.INVITATION, invitation.getId(), Map.of("role", invitation.getRole().name())));
+        return Decision.succeeded(InvitationDecisionView.declined(invitation));
+    }
+
+    /**
+     * Under the locks: the invitation must be this user's, the user must still be active, and the invitation's email
+     * must still be the user's current address. Anything else is "not found", changes nothing and says nothing
+     * about the invitation.
+     */
+    private User requireInvitee(OrganizationInvitation invitation, UUID userId) {
+        if (!invitation.getInvitedUser().getId().equals(userId)) {
+            throw invitationNotFound();
+        }
+        User user = users.findById(userId).filter(User::isActive).orElseThrow(InvitationService::invitationNotFound);
+        if (!normalize(user.getEmail()).equals(invitation.getInvitedEmail())) {
+            throw invitationNotFound();
+        }
+        return user;
+    }
+
+    /**
+     * Null if the invitation is live. Otherwise the answer to give: an invitation past its expiry is marked EXPIRED
+     * now (committed) and reported as 410; one that is already closed is reported as 409 without any change.
+     */
+    private Decision refuseUnlessPending(OrganizationInvitation invitation, Instant now, UUID organizationId) {
+        InvitationStatus effective = invitation.effectiveStatus(now);
+        if (effective == InvitationStatus.PENDING) {
+            return null;
+        }
+        if (effective == InvitationStatus.EXPIRED) {
+            if (invitation.getStatus() == InvitationStatus.PENDING) {
+                invitation.markExpired(now);
+                invitations.saveAndFlush(invitation);
+                audits.save(AuditEvent.of(now, null, AuditAction.INVITATION_EXPIRED, organizationId,
+                        AuditSubjectType.INVITATION, invitation.getId(), Map.of("initiator", "SYSTEM")));
+            }
+            return Decision.committedThenFailed(new InvitationExpiredException("Invitation has expired"));
+        }
+        throw new InvitationNotPendingException("Invitation is not pending");
+    }
+
+    /**
+     * The inviter's ACTIVE membership if they are still an active, verified user who may assign this invitation's
+     * role; otherwise null. Read after the organization lock, so it cannot change while we look at it.
+     */
+    private OrganizationMembership findAuthorizedInviterMembership(OrganizationInvitation invitation, UUID organizationId) {
+        User inviter = users.findById(invitation.getInvitedBy().getId()).orElse(null);
+        if (inviter == null || !inviter.isActive() || !inviter.isEmailVerified()) {
+            return null;
+        }
+        return memberships.findByUserIdAndOrganizationId(inviter.getId(), organizationId)
+                .filter(found -> found.getStatus() == MembershipStatus.ACTIVE)
+                .filter(found -> OrganizationAccessService.mayAssign(found.getRole(), invitation.getRole()))
+                .orElse(null);
+    }
+
+    private Decision cancelBySystemThenFail(
+            OrganizationInvitation invitation, Instant now, UUID organizationId, String reason, RuntimeException failure) {
+        invitation.cancelBySystem(now);
+        invitations.saveAndFlush(invitation);
+        audits.save(AuditEvent.of(now, null, AuditAction.INVITATION_CANCELLED, organizationId,
+                AuditSubjectType.INVITATION, invitation.getId(), Map.of("initiator", "SYSTEM", "reason", reason)));
+        return Decision.committedThenFailed(failure);
+    }
+
+    private OrganizationMembership createMembership(User user, Organization organization, OrganizationRole role) {
+        try {
+            return memberships.saveAndFlush(new OrganizationMembership(user, organization, role, MembershipStatus.ACTIVE));
+        } catch (DataIntegrityViolationException failure) {
+            // Cannot happen while the organization lock is honored; the unique constraint is the last line of defense.
+            throw new AlreadyMemberException("The user is already a member of the organization");
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ shared rules

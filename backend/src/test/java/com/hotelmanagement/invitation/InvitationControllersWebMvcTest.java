@@ -430,6 +430,7 @@ class InvitationControllersWebMvcTest {
     @Test
     void aRefusedRoleAndAnUnknownInviteeUseTheStandardErrorShape() throws Exception {
         String body = "{\"email\":\"ivy@example.com\",\"role\":\"ORGANIZATION_ADMIN\"}";
+        // doThrow, because the same method is stubbed twice in this test (see the note in the loop above).
         doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "Organization admins can only assign the member role"))
                 .when(service).create(any(), any(), anyString(), any());
         mockMvc.perform(authed(asJson(post(base()), body)))
@@ -459,9 +460,10 @@ class InvitationControllersWebMvcTest {
         mockMvc.perform(authed(delete(base() + "/" + invitationId))).andExpect(status().isMethodNotAllowed());
         mockMvc.perform(authed(get(base() + "/" + invitationId + "/cancel"))).andExpect(status().isMethodNotAllowed());
         mockMvc.perform(authed(post("/api/invitations"))).andExpect(status().isMethodNotAllowed());
-        // Accept and decline are not implemented yet.
-        mockMvc.perform(authed(post("/api/invitations/" + invitationId + "/accept"))).andExpect(status().isNotFound());
-        mockMvc.perform(authed(post("/api/invitations/" + invitationId + "/decline"))).andExpect(status().isNotFound());
+        // Accept and decline are POST only (their behavior is tested in InvitationDecisionControllerWebMvcTest).
+        mockMvc.perform(authed(get("/api/invitations/" + invitationId + "/accept"))).andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(authed(delete("/api/invitations/" + invitationId + "/decline"))).andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(authed(post("/api/invitations/" + invitationId + "/anything-else"))).andExpect(status().isNotFound());
         verifyNoInteractions(service);
     }
 
